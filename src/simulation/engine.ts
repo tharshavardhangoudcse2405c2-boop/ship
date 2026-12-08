@@ -7,7 +7,9 @@ import {
   IalaSignalState,
   LogCategory,
   LogEntry,
+  NotificationBanner,
   RadioMessage,
+  RouteStatus,
   ShipRoute,
   SimulationState,
   Vessel,
@@ -16,10 +18,10 @@ import {
 } from './types';
 import { VESSEL_TEMPLATES, createWeatherForPreset, formatSimTime } from './portData';
 
-const KNOT_TO_WORLD_PER_SEC = 1.05; // Tuned for responsive yet realistic VTS harbour maneuvering
+const KNOT_TO_WORLD_PER_SEC = 1.05;
 const METERS_PER_NM = 1852;
 
-let idCounter = 100;
+let idCounter = 200;
 export function nextId(prefix: string): string {
   idCounter += 1;
   return `${prefix}-${Date.now().toString(36)}-${idCounter}`;
@@ -51,20 +53,24 @@ export function distanceMeters(x1: number, z1: number, x2: number, z2: number): 
 
 export function addLog(
   state: SimulationState,
+  shipName: string,
   category: LogCategory,
-  title: string,
-  details: string,
+  action: string,
+  status: string,
+  result: string,
   severity: 'INFO' | 'WARN' | 'ALERT' = 'INFO'
 ): LogEntry[] {
   const entry: LogEntry = {
     id: nextId('log'),
     simTime: formatSimTime(state.simTimeSec),
+    shipName,
     category,
-    title,
-    details,
+    action,
+    status,
+    result,
     severity,
   };
-  return [entry, ...state.logbook].slice(0, 250);
+  return [entry, ...state.logbook].slice(0, 300);
 }
 
 export function addRadioMsg(
@@ -76,42 +82,70 @@ export function addRadioMsg(
     id: nextId('rad'),
     simTime: formatSimTime(state.simTimeSec),
   };
-  return [entry, ...state.radioHistory].slice(0, 120);
+  return [entry, ...state.radioHistory].slice(0, 150);
+}
+
+export function addNotification(
+  state: SimulationState,
+  notif: Omit<NotificationBanner, 'id' | 'simTime'>
+): NotificationBanner[] {
+  const entry: NotificationBanner = {
+    ...notif,
+    id: nextId('ntf'),
+    simTime: formatSimTime(state.simTimeSec),
+  };
+  return [entry, ...state.notifications].slice(0, 12);
 }
 
 export function appendVesselHistory(vessel: Vessel, simTimeSec: number, text: string): Vessel {
-  const entry = { simTime: formatSimTime(simTimeSec), text };
   return {
     ...vessel,
-    actionHistory: [entry, ...vessel.actionHistory].slice(0, 40),
+    actionHistory: [{ simTime: formatSimTime(simTimeSec), text }, ...vessel.actionHistory].slice(0, 40),
   };
 }
 
 export function isBerthCompatible(berth: Berth, vessel: Vessel): { ok: boolean; reason?: string } {
   if (berth.status === 'MAINTENANCE') return { ok: false, reason: `Berth ${berth.code} is under maintenance.` };
-  if (berth.status === 'RESTRICTED') return { ok: false, reason: `Berth ${berth.code} is restricted.` };
   if (berth.status === 'OCCUPIED' && berth.currentVesselId !== vessel.id) {
-    return { ok: false, reason: `Berth ${berth.code} is currently occupied.` };
+    return { ok: false, reason: `Berth ${berth.code} is occupied.` };
   }
   if (berth.status === 'RESERVED' && berth.currentVesselId && berth.currentVesselId !== vessel.id) {
-    return { ok: false, reason: `Berth ${berth.code} is reserved for another vessel.` };
+    return { ok: false, reason: `Berth ${berth.code} is reserved for another ship.` };
   }
   if (vessel.length > berth.maxLength) {
-    return { ok: false, reason: `Vessel LOA (${vessel.length}m) exceeds berth max (${berth.maxLength}m).` };
+    return { ok: false, reason: `Vessel length (${vessel.length}m) exceeds berth max (${berth.maxLength}m).` };
+  }
+  if (vessel.width > berth.maxWidth) {
+    return { ok: false, reason: `Vessel beam (${vessel.width}m) exceeds berth max (${berth.maxWidth}m).` };
   }
   if (vessel.draft > berth.maxDraft) {
     return { ok: false, reason: `Vessel draft (${vessel.draft}m) exceeds berth depth (${berth.maxDraft}m).` };
   }
   if (vessel.type === 'LNG_CARRIER' && berth.terminalType !== 'LNG') {
-    return { ok: false, reason: `LNG carriers require an LNG cryogenic terminal berth.` };
+    return { ok: false, reason: `LNG carriers must use CryoGas LNG Terminal.` };
   }
   if (vessel.type === 'OIL_TANKER' && berth.terminalType !== 'OIL' && berth.terminalType !== 'SHIPYARD') {
-    return { ok: false, reason: `Oil tankers must berth at Oil Terminal or Shipyard.` };
+    return { ok: false, reason: `Oil tankers must berth at Oil Terminal.` };
   }
   if (vessel.type === 'PASSENGER' && berth.terminalType !== 'PASSENGER') {
-    return { ok: false, reason: `Passenger cruise vessels require Passenger Terminal.` };
+    return { ok: false, reason: `Passenger vessels require Passenger Terminal.` };
   }
   return { ok: true };
+}
+
+export function findBestCompatibleBerth(
+  berths: Berth[],
+  vessel: Vessel,
+  excludeBerthId?: string | null
+): Berth | null {
+  const candidates = berths.filter((b) => {
+    if (excludeBerthId && b.id === excludeBerthId) return false;
+    return isBerthCompatible(b, vessel).ok;
+  });
+  if (candidates.length === 0) return null;
+  // Prefer matching terminal type first
+  const exact = candidates.find((b) => b.terminalType === vessel.requestedTerminal);
+  return exact ?? candidates[0];
 }
 
 export function computeRouteMetrics(
@@ -128,143 +162,549 @@ export function computeRouteMetrics(
   return { totalDistanceNm, estimatedMinutes };
 }
 
-export function buildAutoRouteWaypoints(
+export function evaluateRouteSafety(
   state: SimulationState,
   vessel: Vessel,
-  mode: 'INBOUND' | 'OUTBOUND'
-): { waypoints: Waypoint[]; channelId: string; destinationLabel: string } {
-  if (mode === 'INBOUND') {
-    const channelId = vessel.assignedChannelId ?? 'CH-ALPHA';
-    const berth = state.berths.find((b) => b.id === vessel.assignedBerthId);
-    const wps: Waypoint[] = [
-      { id: nextId('wp'), x: Math.max(vessel.x - 80, 1520), z: -110, label: 'PBS-1 Pilot', speedLimit: 10 },
-      { id: nextId('wp'), x: 960, z: -85, label: 'Alpha Approach', speedLimit: 9 },
-      { id: nextId('wp'), x: 420, z: -65, label: 'Breakwater Gate', speedLimit: 7 },
-      { id: nextId('wp'), x: -320, z: -60, label: 'Turning Basin', speedLimit: 5 },
-    ];
-    if (berth) {
-      if (berth.terminalType === 'OIL' || berth.terminalType === 'LNG') {
-        wps.push({ id: nextId('wp'), x: -160, z: -340, label: 'Energy Spur', speedLimit: 4.5 });
-      } else if (berth.terminalType === 'PASSENGER' || berth.terminalType === 'RORO' || berth.terminalType === 'SHIPYARD') {
-        wps.push({ id: nextId('wp'), x: -480, z: 260, label: 'South Basin', speedLimit: 4.5 });
-      }
-      wps.push({ id: nextId('wp'), x: berth.approachX, z: berth.approachZ, label: `${berth.code} App`, speedLimit: 3.5 });
-      wps.push({ id: nextId('wp'), x: berth.x, z: berth.z, label: berth.code, speedLimit: 2.0 });
-    }
-    return {
-      waypoints: wps,
-      channelId,
-      destinationLabel: berth ? `${berth.code} (${berth.terminalName})` : 'Inner Turning Basin',
-    };
-  } else {
-    const channelId = vessel.assignedChannelId ?? 'CH-BRAVO';
-    const berth = state.berths.find((b) => b.id === vessel.assignedBerthId);
-    const wps: Waypoint[] = [];
-    if (berth) {
-      wps.push({ id: nextId('wp'), x: berth.approachX, z: berth.approachZ, label: `Clear ${berth.code}`, speedLimit: 3.5 });
-    }
-    wps.push(
-      { id: nextId('wp'), x: -360, z: 75, label: 'Basin Outbound', speedLimit: 6 },
-      { id: nextId('wp'), x: 420, z: 75, label: 'Exit Gate', speedLimit: 8 },
-      { id: nextId('wp'), x: 1200, z: 85, label: 'Bravo Outer', speedLimit: 11 },
-      { id: nextId('wp'), x: 2250, z: 95, label: 'Open Sea', speedLimit: 14 }
-    );
-    return {
-      waypoints: wps,
-      channelId,
-      destinationLabel: 'Open Sea Departure Corridor',
-    };
-  }
-}
-
-export function validateRouteAgainstState(
-  state: SimulationState,
-  vessel: Vessel,
-  route: ShipRoute
-): { valid: boolean; conflicts: string[]; safetyWarnings: string[]; reservedChannelIds: string[] } {
+  waypoints: Waypoint[],
+  channelId: string | null,
+  routeId: string
+): {
+  conflicts: string[];
+  safetyWarnings: string[];
+  safetyStatus: 'SAFE' | 'REVIEW_REQUIRED' | 'UNSAFE';
+  reservedChannelIds: string[];
+} {
   const conflicts: string[] = [];
   const safetyWarnings: string[] = [];
-  const reservedChannelIds: string[] = [];
+  const reservedChannelIds: string[] = channelId ? [channelId] : [];
 
-  if (route.waypoints.length < 2) {
-    conflicts.push('Route must contain at least 2 waypoints.');
-  }
-
-  // Check channel status and lock conflicts
-  const primaryChannelId = route.channelId ?? vessel.assignedChannelId;
-  if (primaryChannelId) {
-    reservedChannelIds.push(primaryChannelId);
-    const ch = state.channels.find((c) => c.id === primaryChannelId);
+  if (channelId) {
+    const ch = state.channels.find((c) => c.id === channelId);
     if (ch) {
       if (ch.status === 'CLOSED') {
         conflicts.push(`${ch.name} is CLOSED.`);
       } else if (ch.status === 'RESTRICTED') {
-        safetyWarnings.push(`${ch.name} has active navigation restrictions.`);
+        safetyWarnings.push(`${ch.name} is RESTRICTED — reduced speed required.`);
       }
       if (vessel.draft > ch.maxDraft) {
-        conflicts.push(`Vessel draft (${vessel.draft}m) exceeds ${ch.name} max draft (${ch.maxDraft}m).`);
+        conflicts.push(`Vessel draft (${vessel.draft}m) exceeds channel depth (${ch.maxDraft}m).`);
       }
-      if (ch.lockedByRouteId && ch.lockedByRouteId !== route.id) {
-        const lockingShip = state.vessels.find((v) => v.route?.id === ch.lockedByRouteId);
-        conflicts.push(
-          `${ch.name} is currently LOCKED by ${lockingShip ? lockingShip.name : 'another vessel'}.`
-        );
-      }
-    }
-  }
-
-  // Check if any other locked route shares overlapping corridor/turning basin for opposite traffic
-  for (const other of state.vessels) {
-    if (other.id === vessel.id || !other.route || other.route.status !== 'LOCKED') continue;
-    if (primaryChannelId && other.route.reservedChannelIds.includes(primaryChannelId)) {
-      conflicts.push(`Channel reservation conflict with ${other.name} (${primaryChannelId}).`);
-    }
-  }
-
-  // Check waypoints against restricted zones & breakwaters
-  for (const wp of route.waypoints) {
-    for (const rz of state.restrictedZones) {
-      const halfW = rz.width / 2;
-      const halfH = rz.height / 2;
-      if (wp.x >= rz.x - halfW && wp.x <= rz.x + halfW && wp.z >= rz.z - halfH && wp.z <= rz.z + halfH) {
-        if (vessel.draft > rz.minDepthMeters) {
-          conflicts.push(`Waypoint "${wp.label ?? 'WP'}" enters ${rz.name} (Depth ${rz.minDepthMeters}m < Draft ${vessel.draft}m).`);
-        } else {
-          safetyWarnings.push(`Waypoint "${wp.label ?? 'WP'}" passes through ${rz.name}.`);
+      if (ch.lockedByRouteId && ch.lockedByRouteId !== routeId) {
+        const other = state.vessels.find((v) => v.route?.id === ch.lockedByRouteId);
+        if (other) {
+          safetyWarnings.push(`Shared corridor timing with ${other.name} (${ch.id}).`);
         }
       }
     }
-    // Breakwater collision guard (North & South breakwaters around x: -50..420, |z| > 185)
-    if (wp.x > -80 && wp.x < 440 && Math.abs(wp.z) > 195 && Math.abs(wp.z) < 420) {
-      conflicts.push(`Waypoint "${wp.label ?? 'WP'}" intersects harbour breakwater structure.`);
+  }
+
+  for (const wp of waypoints) {
+    for (const rz of state.restrictedZones) {
+      const hw = rz.width / 2;
+      const hh = rz.height / 2;
+      if (wp.x >= rz.x - hw && wp.x <= rz.x + hw && wp.z >= rz.z - hh && wp.z <= rz.z + hh) {
+        if (vessel.draft > rz.minDepthMeters) {
+          conflicts.push(`Waypoint "${wp.label ?? 'WP'}" enters ${rz.name} (Depth ${rz.minDepthMeters}m).`);
+        } else {
+          safetyWarnings.push(`Waypoint "${wp.label ?? 'WP'}" skirts ${rz.name}.`);
+        }
+      }
     }
   }
 
-  // Check berth compatibility if inbound
-  if (vessel.navStatus !== 'READY_DEPART' && vessel.navStatus !== 'DEPARTING' && vessel.assignedBerthId) {
-    const berth = state.berths.find((b) => b.id === vessel.assignedBerthId);
-    if (berth) {
-      const compat = isBerthCompatible(berth, vessel);
-      if (!compat.ok && compat.reason) conflicts.push(compat.reason);
-    }
-  }
-
-  // Weather & pilot/tug safety advisories
-  if (!vessel.pilotId && !vessel.isServiceVessel) {
-    safetyWarnings.push('Harbour Pilot not yet assigned to vessel.');
-  }
-  if (vessel.length > 220 && vessel.tugboatIds.length === 0) {
-    safetyWarnings.push('Large vessel (>220m LOA): tugboat assistance recommended.');
-  }
   if (state.weather.visibilityNm < 1.5) {
-    safetyWarnings.push(`Restricted visibility (${state.weather.visibilityNm.toFixed(1)} NM) — radar escort advised.`);
+    safetyWarnings.push(`Low visibility (${state.weather.visibilityNm.toFixed(1)} NM) — radar escort advised.`);
   }
+  if (state.weather.windSpeedKnots >= 25) {
+    safetyWarnings.push(`High wind (${state.weather.windSpeedKnots} kt) — tugboat escort strongly recommended.`);
+  }
+  if (vessel.length >= 220 && vessel.tugboatIds.length === 0) {
+    safetyWarnings.push('Vessel LOA >= 220m: assign tugboat prior to berthing.');
+  }
+
+  const safetyStatus: 'SAFE' | 'REVIEW_REQUIRED' | 'UNSAFE' =
+    conflicts.length > 0 ? 'UNSAFE' : safetyWarnings.length > 0 ? 'REVIEW_REQUIRED' : 'SAFE';
+
+  return { conflicts, safetyWarnings, safetyStatus, reservedChannelIds };
+}
+
+/**
+ * Core AI Automatic Route Generation & Locking Engine.
+ * The AI checks ship specs, berth compatibility, channel status, weather & traffic,
+ * builds a safe waypoint path, assigns & locks it automatically, and requests player approval.
+ */
+export function generateAndLockAiRoute(
+  state: SimulationState,
+  vesselId: string,
+  direction: 'INBOUND' | 'OUTBOUND',
+  alternativeAttempt = 0
+): SimulationState {
+  const vessel = state.vessels.find((v) => v.id === vesselId);
+  if (!vessel) return state;
+
+  let berths = state.berths.map((b) => ({ ...b }));
+  let channels = state.channels.map((c) => ({ ...c }));
+
+  // Unlock any previous route held by this vessel
+  if (vessel.route) {
+    channels = channels.map((c) =>
+      c.lockedByRouteId === vessel.route?.id ? { ...c, lockedByRouteId: null } : c
+    );
+  }
+
+  const routeId = nextId('rt');
+  let assignedBerthId = vessel.assignedBerthId;
+  let channelId = direction === 'INBOUND' ? 'CH-ALPHA' : 'CH-BRAVO';
+
+  if (direction === 'INBOUND') {
+    const curBerth = berths.find((b) => b.id === assignedBerthId);
+    const shouldReassign =
+      !curBerth ||
+      !isBerthCompatible(curBerth, vessel).ok ||
+      (alternativeAttempt > 0 && findBestCompatibleBerth(berths, vessel, assignedBerthId) !== null);
+
+    if (shouldReassign) {
+      const best = findBestCompatibleBerth(
+        berths,
+        vessel,
+        alternativeAttempt > 0 ? assignedBerthId : null
+      );
+      if (best) {
+        // Release old reservation if we had one
+        berths = berths.map((b) =>
+          b.currentVesselId === vessel.id && b.status === 'RESERVED'
+            ? { ...b, status: 'AVAILABLE', currentVesselId: null }
+            : b
+        );
+        berths = berths.map((b) =>
+          b.id === best.id ? { ...b, status: 'RESERVED', currentVesselId: vessel.id } : b
+        );
+        assignedBerthId = best.id;
+      }
+    }
+  }
+
+  const targetBerth = berths.find((b) => b.id === assignedBerthId);
+  const altOffsetZ = alternativeAttempt === 0 ? 0 : alternativeAttempt % 2 === 1 ? -40 : 40;
+  const wps: Waypoint[] = [];
+
+  if (direction === 'INBOUND') {
+    if (!targetBerth) {
+      // No compatible berth free -> route to Outer Anchorage North
+      wps.push(
+        { id: nextId('wp'), x: 1620, z: -380, label: 'Anchorage App', speedLimit: 7 },
+        { id: nextId('wp'), x: 1420, z: -720, label: 'Outer Anchorage N', speedLimit: 3 }
+      );
+    } else {
+      const startX = Math.max(vessel.x - 60, 1520);
+      if (alternativeAttempt > 0) {
+        wps.push({ id: nextId('wp'), x: startX, z: -180 + altOffsetZ, label: 'Alt Pilot Gate', speedLimit: 9 });
+      } else {
+        wps.push({ id: nextId('wp'), x: startX, z: -100, label: 'PBS-1 Pilot', speedLimit: 10 });
+      }
+      wps.push(
+        { id: nextId('wp'), x: 960, z: -85 + altOffsetZ * 0.5, label: 'Alpha Outer', speedLimit: 9 },
+        { id: nextId('wp'), x: 420, z: -65, label: 'Breakwater Gate', speedLimit: 7 },
+        { id: nextId('wp'), x: -320, z: -60 + altOffsetZ * 0.4, label: 'Turning Basin', speedLimit: 5 }
+      );
+      if (targetBerth.terminalType === 'OIL' || targetBerth.terminalType === 'LNG') {
+        wps.push({ id: nextId('wp'), x: -160, z: -340, label: 'Energy Spur', speedLimit: 4.5 });
+      } else if (
+        targetBerth.terminalType === 'PASSENGER' ||
+        targetBerth.terminalType === 'RORO' ||
+        targetBerth.terminalType === 'SHIPYARD'
+      ) {
+        wps.push({ id: nextId('wp'), x: -480, z: 260, label: 'South Basin', speedLimit: 4.5 });
+      }
+      wps.push(
+        { id: nextId('wp'), x: targetBerth.approachX, z: targetBerth.approachZ, label: `${targetBerth.code} App`, speedLimit: 3.5 },
+        { id: nextId('wp'), x: targetBerth.x, z: targetBerth.z, label: targetBerth.code, speedLimit: 2.0 }
+      );
+    }
+  } else {
+    if (targetBerth) {
+      wps.push({
+        id: nextId('wp'),
+        x: targetBerth.approachX,
+        z: targetBerth.approachZ,
+        label: `Clear ${targetBerth.code}`,
+        speedLimit: 3.5,
+      });
+    }
+    wps.push(
+      { id: nextId('wp'), x: -360, z: 75 + altOffsetZ * 0.4, label: 'Basin Outbound', speedLimit: 6 },
+      { id: nextId('wp'), x: 420, z: 75, label: 'Exit Gate', speedLimit: 8 },
+      { id: nextId('wp'), x: 1200, z: 85 + altOffsetZ * 0.5, label: 'Bravo Outer', speedLimit: 11 },
+      { id: nextId('wp'), x: 2250, z: 95, label: 'Open Sea', speedLimit: 14 }
+    );
+  }
+
+  const metrics = computeRouteMetrics(wps, 8);
+  const evalRes = evaluateRouteSafety(state, vessel, wps, channelId, routeId);
+
+  const routeStatus: RouteStatus =
+    evalRes.safetyStatus === 'UNSAFE'
+      ? 'WARNING_REVIEW'
+      : evalRes.safetyStatus === 'REVIEW_REQUIRED'
+      ? 'WARNING_REVIEW'
+      : 'AWAITING_APPROVAL';
+
+  // AI automatically locks the route on the channel
+  channels = channels.map((c) =>
+    c.id === channelId && c.status !== 'CLOSED' ? { ...c, lockedByRouteId: routeId } : c
+  );
+
+  const route: ShipRoute = {
+    id: routeId,
+    vesselId: vessel.id,
+    direction,
+    destinationLabel:
+      direction === 'INBOUND'
+        ? targetBerth
+          ? `${targetBerth.code} (${targetBerth.terminalName})`
+          : 'Outer Anchorage N (All Berths Occupied)'
+        : 'Open Sea (Channel Bravo)',
+    channelId,
+    waypoints: wps,
+    status: routeStatus,
+    locked: true,
+    alternativeAttempt,
+    totalDistanceNm: metrics.totalDistanceNm,
+    estimatedMinutes: metrics.estimatedMinutes,
+    conflicts: evalRes.conflicts,
+    safetyWarnings: evalRes.safetyWarnings,
+    safetyStatus: evalRes.safetyStatus,
+    reservedChannelIds: evalRes.reservedChannelIds,
+  };
+
+  const vessels = state.vessels.map((v) =>
+    v.id === vessel.id
+      ? appendVesselHistory(
+          {
+            ...v,
+            assignedBerthId,
+            assignedChannelId: channelId,
+            route,
+            currentWaypointIdx: 0,
+            followingRoute: false,
+            entryAuthorized: direction === 'INBOUND' ? false : v.entryAuthorized,
+            departureAuthorized: direction === 'OUTBOUND' ? false : v.departureAuthorized,
+          },
+          state.simTimeSec,
+          `${alternativeAttempt > 0 ? 'Alternative ' : ''}AI route (${route.totalDistanceNm} NM) generated, assigned & locked. Awaiting player approval.`
+        )
+      : v
+  );
+
+  const logAction =
+    alternativeAttempt > 0 ? 'AI Generated & Locked Alternative Route' : `AI Generated & Locked ${direction} Route`;
+  const logbook = addLog(
+    state,
+    vessel.name,
+    'ROUTE',
+    logAction,
+    'LOCKED · AWAITING APPROVAL',
+    `${route.destinationLabel} · ${route.totalDistanceNm} NM`
+  );
+
+  const notifications = addNotification(state, {
+    code: alternativeAttempt > 0 ? 'ALTERNATIVE ROUTE GENERATED' : 'NEW ROUTE AWAITING APPROVAL',
+    message: `${vessel.name}: ${route.destinationLabel} (${route.totalDistanceNm} NM) ready for review.`,
+    severity: routeStatus === 'WARNING_REVIEW' ? 'WARN' : 'INFO',
+    vesselId: vessel.id,
+  });
+
+  const radioHistory = addRadioMsg(state, {
+    channel: 12,
+    sender: state.vtsCallSign,
+    recipient: vessel.name,
+    role: 'PORT_CONTROL',
+    text: `${vessel.name}, ${state.vtsCallSign}. ${
+      alternativeAttempt > 0 ? 'An alternative' : 'A'
+    } ${direction.toLowerCase()} route has been assigned and locked. Stand by for route approval.`,
+  });
 
   return {
-    valid: conflicts.length === 0,
-    conflicts,
-    safetyWarnings,
-    reservedChannelIds,
+    ...state,
+    berths,
+    channels,
+    vessels,
+    logbook,
+    notifications,
+    radioHistory,
+  };
+}
+
+export function approveShipRoute(state: SimulationState, vesselId: string): SimulationState {
+  const vessel = state.vessels.find((v) => v.id === vesselId);
+  if (!vessel?.route) return state;
+
+  const updatedRoute: ShipRoute = {
+    ...vessel.route,
+    status: 'APPROVED',
+    rejectionReason: undefined,
+  };
+
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          { ...v, route: updatedRoute },
+          state.simTimeSec,
+          `Route APPROVED by Port Control (${updatedRoute.destinationLabel}). Awaiting movement authorization.`
+        )
+      : v
+  );
+
+  const logbook = addLog(
+    state,
+    vessel.name,
+    'ROUTE',
+    'Route Approved by Officer',
+    'APPROVED (GREEN)',
+    `Movement still requires separate ${updatedRoute.direction === 'INBOUND' ? 'Entry' : 'Departure'} Authorization.`
+  );
+
+  const notifications = addNotification(state, {
+    code: 'ROUTE APPROVED',
+    message: `${vessel.name} route approved. Next: ${
+      updatedRoute.direction === 'INBOUND' ? 'Authorize Entry' : 'Authorize Departure'
+    } when ready.`,
+    severity: 'SUCCESS',
+    vesselId,
+  });
+
+  const radioHistory = addRadioMsg(state, {
+    channel: 12,
+    sender: state.vtsCallSign,
+    recipient: vessel.name,
+    role: 'PORT_CONTROL',
+    text: `${vessel.name}, ${state.vtsCallSign}. Your route has been approved. Await ${
+      updatedRoute.direction === 'INBOUND' ? 'entry' : 'departure'
+    } authorization.`,
+  });
+
+  return {
+    ...state,
+    vessels,
+    logbook,
+    notifications,
+    radioHistory,
+    career: {
+      ...state.career,
+      routesApproved: state.career.routesApproved + 1,
+      score: state.career.score + 15,
+    },
+  };
+}
+
+export function rejectShipRoute(
+  state: SimulationState,
+  vesselId: string,
+  reason = 'Officer requested alternative routing due to traffic or harbour conditions.'
+): SimulationState {
+  const vessel = state.vessels.find((v) => v.id === vesselId);
+  if (!vessel?.route) return state;
+
+  const nextAttempt = vessel.route.alternativeAttempt + 1;
+  const dir = vessel.route.direction;
+
+  const rejectedRoute: ShipRoute = {
+    ...vessel.route,
+    status: 'REJECTED',
+    rejectionReason: reason,
+  };
+
+  let intermediate: SimulationState = {
+    ...state,
+    vessels: state.vessels.map((v) =>
+      v.id === vesselId
+        ? appendVesselHistory({ ...v, route: rejectedRoute }, state.simTimeSec, `Route REJECTED: ${reason}`)
+        : v
+    ),
+    logbook: addLog(state, vessel.name, 'ROUTE', 'Route Rejected by Officer', 'REJECTED (RED)', reason, 'WARN'),
+    notifications: addNotification(state, {
+      code: 'ROUTE REJECTED',
+      message: `${vessel.name} route rejected. AI is generating an alternative locked route.`,
+      severity: 'WARN',
+      vesselId,
+    }),
+    radioHistory: addRadioMsg(state, {
+      channel: 12,
+      sender: state.vtsCallSign,
+      recipient: vessel.name,
+      role: 'PORT_CONTROL',
+      text: `${vessel.name}, ${state.vtsCallSign}. Previous route rejected. Stand by for alternative route assignment.`,
+    }),
+    career: {
+      ...state.career,
+      routesRejected: state.career.routesRejected + 1,
+    },
+  };
+
+  // Immediately generate and lock alternative route!
+  return generateAndLockAiRoute(intermediate, vesselId, dir, nextAttempt);
+}
+
+export function authorizeVesselEntry(
+  state: SimulationState,
+  vesselId: string
+): { nextState: SimulationState; ok: boolean; reason?: string } {
+  const vessel = state.vessels.find((v) => v.id === vesselId);
+  if (!vessel) return { nextState: state, ok: false, reason: 'Blocked: Vessel not found.' };
+  if (!vessel.route) {
+    return { nextState: state, ok: false, reason: 'Blocked: No AI route assigned yet.' };
+  }
+  if (vessel.route.status !== 'APPROVED') {
+    return {
+      nextState: state,
+      ok: false,
+      reason: 'Blocked: You must APPROVE the assigned route before authorizing entry.',
+    };
+  }
+  if (!vessel.assignedBerthId) {
+    return { nextState: state, ok: false, reason: 'Blocked: No compatible berth assigned.' };
+  }
+  const ch = state.channels.find((c) => c.id === (vessel.route?.channelId ?? 'CH-ALPHA'));
+  if (ch && ch.status === 'CLOSED') {
+    return { nextState: state, ok: false, reason: `Blocked: ${ch.name} is CLOSED.` };
+  }
+  if (state.allTrafficStopped) {
+    return { nextState: state, ok: false, reason: 'Blocked: All harbour traffic is currently stopped due to emergency.' };
+  }
+
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          {
+            ...v,
+            entryAuthorized: true,
+            berthConfirmed: true,
+            holdingPosition: false,
+            followingRoute: true,
+            navStatus: 'ENTERING',
+            targetSpeed: 8,
+          },
+          state.simTimeSec,
+          `ENTRY AUTHORIZED via ${ch?.name ?? 'Main Entry Channel'} to ${v.assignedBerthId}.`
+        )
+      : v
+  );
+
+  let radioHistory = addRadioMsg(state, {
+    channel: 12,
+    sender: state.vtsCallSign,
+    recipient: vessel.name,
+    role: 'PORT_CONTROL',
+    text: `${vessel.name}, ${state.vtsCallSign}. Entry authorized. Proceed along your approved route to berth ${vessel.assignedBerthId}.`,
+  });
+  radioHistory = [
+    {
+      id: nextId('rad'),
+      simTime: formatSimTime(state.simTimeSec),
+      channel: 12,
+      sender: vessel.name,
+      recipient: state.vtsCallSign,
+      role: 'SHIP_CAPTAIN' as const,
+      text: `Entry authorization received. Proceeding along approved route.`,
+    },
+    ...radioHistory,
+  ].slice(0, 150);
+
+  const logbook = addLog(
+    state,
+    vessel.name,
+    'ARRIVAL',
+    'Entry Authorized',
+    'PROCEEDING INBOUND',
+    `Following approved route to berth ${vessel.assignedBerthId}.`
+  );
+
+  return {
+    nextState: { ...state, vessels, radioHistory, logbook },
+    ok: true,
+  };
+}
+
+export function authorizeVesselDeparture(
+  state: SimulationState,
+  vesselId: string
+): { nextState: SimulationState; ok: boolean; reason?: string } {
+  const vessel = state.vessels.find((v) => v.id === vesselId);
+  if (!vessel) return { nextState: state, ok: false, reason: 'Blocked: Vessel not found.' };
+  if (!vessel.route || vessel.route.direction !== 'OUTBOUND') {
+    return { nextState: state, ok: false, reason: 'Blocked: Outbound exit route not generated yet.' };
+  }
+  if (vessel.route.status !== 'APPROVED') {
+    return {
+      nextState: state,
+      ok: false,
+      reason: 'Blocked: You must APPROVE the exit route before authorizing departure.',
+    };
+  }
+  const ch = state.channels.find((c) => c.id === (vessel.route?.channelId ?? 'CH-BRAVO'));
+  if (ch && ch.status === 'CLOSED') {
+    return { nextState: state, ok: false, reason: `Blocked: ${ch.name} is CLOSED.` };
+  }
+  if (state.allTrafficStopped) {
+    return { nextState: state, ok: false, reason: 'Blocked: Harbour traffic is stopped.' };
+  }
+
+  const berths = state.berths.map((b) =>
+    b.id === vessel.assignedBerthId
+      ? { ...b, status: 'AVAILABLE' as const, currentVesselId: null, expectedAvailableTime: 'NOW' }
+      : b
+  );
+
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          {
+            ...v,
+            departureAuthorized: true,
+            holdingPosition: false,
+            followingRoute: true,
+            navStatus: 'DEPARTING',
+            targetSpeed: 7,
+            currentWaypointIdx: 0,
+          },
+          state.simTimeSec,
+          `DEPARTURE AUTHORIZED via ${ch?.name ?? 'Channel Bravo'}.`
+        )
+      : v
+  );
+
+  let radioHistory = addRadioMsg(state, {
+    channel: 12,
+    sender: state.vtsCallSign,
+    recipient: vessel.name,
+    role: 'PORT_CONTROL',
+    text: `${vessel.name}, ${state.vtsCallSign}. Departure authorized via ${ch?.name ?? 'Channel Bravo'}. Proceed along approved exit route.`,
+  });
+  radioHistory = [
+    {
+      id: nextId('rad'),
+      simTime: formatSimTime(state.simTimeSec),
+      channel: 12,
+      sender: vessel.name,
+      recipient: state.vtsCallSign,
+      role: 'SHIP_CAPTAIN' as const,
+      text: `Departure authorization received. Casting off and proceeding outbound.`,
+    },
+    ...radioHistory,
+  ].slice(0, 150);
+
+  const logbook = addLog(
+    state,
+    vessel.name,
+    'DEPARTURE',
+    'Departure Authorized',
+    'PROCEEDING OUTBOUND',
+    `Departed ${vessel.assignedBerthId ?? 'berth'} via ${ch?.name ?? 'Channel Bravo'}.`
+  );
+
+  return {
+    nextState: { ...state, berths, vessels, radioHistory, logbook },
+    ok: true,
   };
 }
 
@@ -338,6 +778,7 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
 
   let logbook = state.logbook;
   let radioHistory = state.radioHistory;
+  let notifications = state.notifications;
   let berths = state.berths.map((b) => ({ ...b }));
   let channels = state.channels.map((c) => ({ ...c }));
   let pilots = state.pilots.map((p) => ({ ...p }));
@@ -347,45 +788,65 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
   let emergencies = state.emergencies.map((e) => ({ ...e }));
   const career = { ...state.career };
 
-  const helperLog = (cat: LogCategory, title: string, details: string, sev: 'INFO' | 'WARN' | 'ALERT' = 'INFO') => {
-    logbook = [{ id: nextId('log'), simTime: formatSimTime(newSimTimeSec), category: cat, title, details, severity: sev }, ...logbook].slice(0, 250);
+  const helperLog = (
+    shipName: string,
+    cat: LogCategory,
+    action: string,
+    status: string,
+    result: string,
+    sev: 'INFO' | 'WARN' | 'ALERT' = 'INFO'
+  ) => {
+    logbook = [
+      { id: nextId('log'), simTime: formatSimTime(newSimTimeSec), shipName, category: cat, action, status, result, severity: sev },
+      ...logbook,
+    ].slice(0, 300);
   };
 
   const helperRadio = (msg: Omit<RadioMessage, 'id' | 'simTime'>) => {
-    radioHistory = [{ ...msg, id: nextId('rad'), simTime: formatSimTime(newSimTimeSec) }, ...radioHistory].slice(0, 120);
+    radioHistory = [{ ...msg, id: nextId('rad'), simTime: formatSimTime(newSimTimeSec) }, ...radioHistory].slice(0, 150);
   };
 
-  // Update Weather gently if dynamic
+  const helperNotif = (ntf: Omit<NotificationBanner, 'id' | 'simTime'>) => {
+    notifications = [{ ...ntf, id: nextId('ntf'), simTime: formatSimTime(newSimTimeSec) }, ...notifications].slice(0, 12);
+  };
+
   const weather = { ...state.weather };
   if (Math.floor(newSimTimeSec / 120) !== Math.floor(state.simTimeSec / 120)) {
-    const windDelta = (Math.sin(newSimTimeSec * 0.01) * 1.5);
+    const windDelta = Math.sin(newSimTimeSec * 0.01) * 1.2;
     weather.windSpeedKnots = Math.max(4, Math.min(42, Number((weather.windSpeedKnots + windDelta).toFixed(1))));
     weather.tideMeters = Number((2.2 + Math.sin(newSimTimeSec / 3600) * 1.1).toFixed(2));
   }
 
-  // Update Vessels
+  const shipsNeedingDepartureRoute: string[] = [];
+
   let vessels = state.vessels.map((orig) => {
     let v = { ...orig };
     if (v.navStatus === 'DEPARTED') return v;
 
-    // Cargo Operations Progression at Berth
     if (v.navStatus === 'CARGO_OPS') {
       if (v.cargoProgress < 100) {
-        const rate = v.type === 'RORO' ? 1.8 : 0.9; // % per sim-sec (completes in ~1-2 mins)
+        const rate = v.type === 'RORO' ? 2.0 : 1.1;
         v.cargoProgress = Math.min(100, v.cargoProgress + rate * dt);
         if (v.cargoProgress >= 100 && !v.departureRequested) {
           v.navStatus = 'READY_DEPART';
           v.departureRequested = true;
           v.requestedDepartureTime = formatSimTime(newSimTimeSec + 120);
-          v = appendVesselHistory(v, newSimTimeSec, 'Cargo operations completed. Requesting departure clearance.');
-          helperLog('DEPARTURE', `Departure Request: ${v.name}`, `Cargo complete at ${v.assignedBerthId ?? 'Berth'}. Awaiting exit route & authorization.`);
+          v = appendVesselHistory(v, newSimTimeSec, 'Cargo complete. Requesting departure clearance.');
+          helperLog(v.name, 'DEPARTURE', 'New Departure Request', 'REQUESTED', `At ${v.assignedBerthId ?? 'Berth'}`);
+          helperNotif({
+            code: 'NEW DEPARTURE REQUEST',
+            message: `${v.name} completed cargo at ${v.assignedBerthId} and requests departure.`,
+            severity: 'INFO',
+            vesselId: v.id,
+          });
           helperRadio({
             channel: 12,
             sender: v.name,
             recipient: state.vtsCallSign,
-            text: `${state.vtsCallSign}, ${v.name} at berth ${v.assignedBerthId ?? ''}. Cargo operations complete, requesting departure clearance and exit route.`,
-            direction: 'RX',
+            role: 'SHIP_CAPTAIN',
+            text: `${state.vtsCallSign}, ${v.name} at berth ${v.assignedBerthId ?? ''}. Cargo complete, requesting departure clearance.`,
           });
+          shipsNeedingDepartureRoute.push(v.id);
         }
       }
       return v;
@@ -397,13 +858,10 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       return v;
     }
 
-    // Strict Port Authority Rules:
-    // 1. Approaching vessel CANNOT cross sea approach gate (x < 1420) unless arrivalAccepted, entryAuthorized, and route LOCKED!
     const isInboundWaiting =
       (v.navStatus === 'APPROACHING' || v.navStatus === 'WAITING_AUTH' || v.navStatus === 'HOLDING') &&
       !v.entryAuthorized;
 
-    // Determine desired speed and course
     let desiredSpeed = v.targetSpeed;
     let desiredCourse = v.targetCourse ?? v.heading;
 
@@ -411,24 +869,23 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       desiredSpeed = 0;
     } else if (v.emergency === 'ENGINE_FAILURE') {
       desiredSpeed = 0;
-      // Drifts slowly with wind/current
     } else if (v.emergency === 'STEERING_FAILURE') {
       desiredCourse = normalizeDeg(v.heading + 12 * dt);
     } else if (isInboundWaiting) {
-      // Approach holding check
-      if (v.x <= 1450) {
+      if (v.x <= 1500) {
         desiredSpeed = 0;
-        if (v.navStatus === 'APPROACHING') {
-          v.navStatus = 'WAITING_AUTH';
-          v = appendVesselHistory(v, newSimTimeSec, 'Holding outside harbour entrance awaiting VTS entry authorization.');
-        }
+        v.navStatus = 'WAITING_AUTH';
       } else {
-        // Slowly approach holding area
-        desiredSpeed = Math.min(desiredSpeed || 6, 6);
+        desiredSpeed = 6;
         desiredCourse = bearingDeg(v.x, v.z, 1520, v.z);
       }
-    } else if (v.followingRoute && v.route && v.route.status === 'LOCKED' && v.route.waypoints.length > 0) {
-      // Check channel closure
+    } else if (
+      v.followingRoute &&
+      v.route &&
+      v.route.status === 'APPROVED' &&
+      v.route.locked &&
+      v.route.waypoints.length > 0
+    ) {
       const ch = channels.find((c) => c.id === v.route?.channelId);
       if (ch && ch.status === 'CLOSED') {
         desiredSpeed = 0;
@@ -436,78 +893,30 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
         const wpIdx = Math.min(v.currentWaypointIdx, v.route.waypoints.length - 1);
         const wp = v.route.waypoints[wpIdx];
         const distToWp = distanceMeters(v.x, v.z, wp.x, wp.z);
-
         const isLastWp = wpIdx === v.route.waypoints.length - 1;
         const arrivalThreshold = isLastWp ? 48 : 85;
 
         if (distToWp < arrivalThreshold) {
           if (!isLastWp) {
             v.currentWaypointIdx = wpIdx + 1;
-          } else {
-            // Reached destination!
-            if (v.navStatus === 'ENTERING' || v.navStatus === 'BERTHING' || v.navStatus === 'APPROACHING') {
-              const berth = berths.find((b) => b.id === v.assignedBerthId);
-              if (berth) {
-                v.x = berth.x;
-                v.z = berth.z;
-                v.heading = berth.heading;
-                v.speed = 0;
-                v.targetSpeed = 0;
-                v.followingRoute = false;
-                v.navStatus = 'CARGO_OPS';
-                v.cargoProgress = 5;
-                berth.status = 'OCCUPIED';
-                berth.currentVesselId = v.id;
-                if (v.route.channelId) {
-                  const unlockCh = channels.find((c) => c.id === v.route?.channelId);
-                  if (unlockCh && unlockCh.lockedByRouteId === v.route.id) unlockCh.lockedByRouteId = null;
-                }
-                v.route = { ...v.route, status: 'CANCELLED' };
-                // Release pilot & tugs back smoothly
-                if (v.pilotId) {
-                  const pil = pilots.find((p) => p.id === v.pilotId);
-                  if (pil) {
-                    pil.status = 'AVAILABLE';
-                    pil.assignedVesselId = null;
-                    pil.locationLabel = 'Pilot Station';
-                  }
-                  v.pilotId = null;
-                  v.pilotBoarded = false;
-                }
-                for (const tid of v.tugboatIds) {
-                  const tug = tugboats.find((t) => t.id === tid);
-                  if (tug) {
-                    tug.status = 'RETURNING';
-                    tug.operation = 'NONE';
-                    tug.assignedVesselId = null;
-                  }
-                }
-                v.tugboatIds = [];
-                career.arrivalsCompleted += 1;
-                career.score += 50;
-                if (career.score >= 300) career.rank = 'Chief Port Control Officer';
-                else if (career.score >= 220) career.rank = 'Shift Supervisor';
-                else if (career.score >= 160) career.rank = 'Senior VTS Officer';
-
-                v = appendVesselHistory(v, newSimTimeSec, `Safely berthed at ${berth.code}. Cargo operations started.`);
-                helperLog('BERTH', `Berth Occupied: ${v.name} at ${berth.code}`, `Arrival sequence completed cleanly. Route unlocked.`);
-                helperRadio({
-                  channel: 12,
-                  sender: v.name,
-                  recipient: state.vtsCallSign,
-                  text: `${state.vtsCallSign}, ${v.name} all fast alongside ${berth.code}. Thank you for traffic guidance.`,
-                  direction: 'RX',
-                });
-                return v;
-              }
-            } else if (v.navStatus === 'DEPARTING') {
-              v.navStatus = 'DEPARTED';
+          } else if (v.navStatus === 'ENTERING' || v.navStatus === 'BERTHING') {
+            const berth = berths.find((b) => b.id === v.assignedBerthId);
+            if (berth) {
+              v.x = berth.x;
+              v.z = berth.z;
+              v.heading = berth.heading;
               v.speed = 0;
+              v.targetSpeed = 0;
               v.followingRoute = false;
+              v.navStatus = 'CARGO_OPS';
+              v.cargoProgress = 10;
+              berth.status = 'OCCUPIED';
+              berth.currentVesselId = v.id;
               if (v.route.channelId) {
                 const unlockCh = channels.find((c) => c.id === v.route?.channelId);
                 if (unlockCh && unlockCh.lockedByRouteId === v.route.id) unlockCh.lockedByRouteId = null;
               }
+              v.route = { ...v.route, status: 'CANCELLED', locked: false };
               if (v.pilotId) {
                 const pil = pilots.find((p) => p.id === v.pilotId);
                 if (pil) {
@@ -527,27 +936,65 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
                 }
               }
               v.tugboatIds = [];
-              career.departuresCompleted += 1;
+              career.arrivalsCompleted += 1;
               career.score += 50;
-              v = appendVesselHistory(v, newSimTimeSec, 'Cleared sea buoy and departed VTS sector.');
-              helperLog('DEPARTURE', `Departure Completed: ${v.name}`, 'Vessel cleared harbour outbound corridor safely.');
+              v = appendVesselHistory(v, newSimTimeSec, `Safely berthed at ${berth.code}. Cargo operations started.`);
+              helperLog(v.name, 'BERTH', 'Berthing Completed', 'OCCUPIED (RED)', `All fast at ${berth.code}`);
               helperRadio({
                 channel: 12,
                 sender: v.name,
                 recipient: state.vtsCallSign,
-                text: `${state.vtsCallSign}, ${v.name} passing sea buoy outward bound. Switching to coastal frequency, good watch.`,
-                direction: 'RX',
+                role: 'SHIP_CAPTAIN',
+                text: `${state.vtsCallSign}, ${v.name} all fast alongside ${berth.code}.`,
               });
               return v;
             }
+          } else if (v.navStatus === 'DEPARTING') {
+            v.navStatus = 'DEPARTED';
+            v.speed = 0;
+            v.followingRoute = false;
+            if (v.route.channelId) {
+              const unlockCh = channels.find((c) => c.id === v.route?.channelId);
+              if (unlockCh && unlockCh.lockedByRouteId === v.route.id) unlockCh.lockedByRouteId = null;
+            }
+            if (v.pilotId) {
+              const pil = pilots.find((p) => p.id === v.pilotId);
+              if (pil) {
+                pil.status = 'AVAILABLE';
+                pil.assignedVesselId = null;
+                pil.locationLabel = 'Pilot Station';
+              }
+              v.pilotId = null;
+              v.pilotBoarded = false;
+            }
+            for (const tid of v.tugboatIds) {
+              const tug = tugboats.find((t) => t.id === tid);
+              if (tug) {
+                tug.status = 'RETURNING';
+                tug.operation = 'NONE';
+                tug.assignedVesselId = null;
+              }
+            }
+            v.tugboatIds = [];
+            career.departuresCompleted += 1;
+            career.score += 50;
+            v = appendVesselHistory(v, newSimTimeSec, 'Safely exited harbour and cleared VTS sector.');
+            helperLog(v.name, 'DEPARTURE', 'Harbour Exit Completed', 'DEPARTED', 'Cleared sea buoy safely');
+            helperRadio({
+              channel: 12,
+              sender: v.name,
+              recipient: state.vtsCallSign,
+              role: 'SHIP_CAPTAIN',
+              text: `${state.vtsCallSign}, ${v.name} passing sea buoy outward bound. Good watch.`,
+            });
+            return v;
           }
         } else {
           desiredCourse = bearingDeg(v.x, v.z, wp.x, wp.z);
           const wpSpeed = wp.speedLimit ?? 8;
           const chSpeed = ch?.speedLimit ?? 10;
           const weatherPenalty = weather.visibilityNm < 1.5 ? 0.75 : 1.0;
-          const tugBoost = v.tugboatIds.length > 0 && distToWp < 220 ? 1.0 : 1.0;
-          desiredSpeed = Math.min(v.targetSpeed > 0 ? v.targetSpeed : wpSpeed, wpSpeed, chSpeed) * weatherPenalty * tugBoost;
+          desiredSpeed = Math.min(v.targetSpeed > 0 ? v.targetSpeed : wpSpeed, wpSpeed, chSpeed) * weatherPenalty;
           if (isLastWp && distToWp < 180 && v.navStatus === 'ENTERING') {
             v.navStatus = 'BERTHING';
             desiredSpeed = Math.min(desiredSpeed, 3.2);
@@ -556,14 +1003,12 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       }
     }
 
-    // Apply Acceleration / Deceleration (realistic inertia)
     if (v.speed < desiredSpeed) {
       v.speed = Math.min(desiredSpeed, v.speed + v.acceleration * dt);
     } else if (v.speed > desiredSpeed) {
       v.speed = Math.max(desiredSpeed, v.speed - v.deceleration * dt);
     }
 
-    // Apply Turning Rate (tugboats and slow-speed thrusters near berths improve turn rate)
     const thrusters = v.navStatus === 'BERTHING' ? 1.5 : 1.0;
     const turnMultiplier = (v.tugboatIds.length > 0 ? 1.65 : Math.max(0.6, Math.min(1.2, v.speed / 5))) * thrusters;
     const maxTurn = v.turnRateDegPerSec * turnMultiplier * dt;
@@ -574,13 +1019,12 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       v.heading = normalizeDeg(v.heading + Math.sign(diff) * maxTurn);
     }
 
-    // Kinematics + Wind/Current Drift
     const hdgRad = (v.heading * Math.PI) / 180;
     const vx = Math.sin(hdgRad) * v.speed * KNOT_TO_WORLD_PER_SEC;
     const vz = -Math.cos(hdgRad) * v.speed * KNOT_TO_WORLD_PER_SEC;
 
     const windRad = ((weather.windDirDeg + 180) * Math.PI) / 180;
-    const driftFactor = v.speed < 0.2 && v.navStatus === 'ANCHORED' ? 0 : 0.018;
+    const driftFactor = v.speed < 0.2 ? 0 : 0.015;
     const wx = Math.sin(windRad) * weather.windSpeedKnots * driftFactor;
     const wz = -Math.cos(windRad) * weather.windSpeedKnots * driftFactor;
 
@@ -588,7 +1032,6 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
     v.z += (vz + wz) * dt;
     v.cog = v.speed > 0.3 ? bearingDeg(0, 0, vx + wx, vz + wz) : v.heading;
 
-    // Record radar trail every ~35m
     const lastPt = v.trail[0];
     if (!lastPt || distanceMeters(lastPt.x, lastPt.z, v.x, v.z) > 40) {
       v.trail = [{ x: v.x, z: v.z }, ...v.trail].slice(0, 28);
@@ -607,8 +1050,6 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       } else {
         const dist = distanceMeters(unit.x, unit.z, target.x, target.z);
         if (dist < 55) {
-          unit.mission = 'BOARDING';
-          unit.speed = target.speed;
           const pil = pilots.find((p) => p.id === unit.assignedPilotId);
           if (pil) {
             pil.status = 'ONBOARD';
@@ -616,16 +1057,16 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
           }
           vessels = vessels.map((v) =>
             v.id === target.id
-              ? appendVesselHistory({ ...v, pilotBoarded: true }, newSimTimeSec, `Harbour Pilot boarded via ${unit.name}.`)
+              ? appendVesselHistory({ ...v, pilotBoarded: true }, newSimTimeSec, `Pilot boarded via ${unit.name}.`)
               : v
           );
-          helperLog('PILOT', `Pilot Boarded: ${target.name}`, `${pil?.name ?? 'Pilot'} safely onboard.`);
+          helperLog(target.name, 'PILOT', 'Pilot Boarded', 'ONBOARD', `${pil?.name ?? 'Pilot'} safely onboard`);
           helperRadio({
             channel: 9,
             sender: unit.name,
             recipient: state.vtsCallSign,
-            text: `${state.vtsCallSign}, ${unit.name}. Pilot safely onboard ${target.name}. Returning to station.`,
-            direction: 'RX',
+            role: 'PILOT',
+            text: `${state.vtsCallSign}, ${unit.name}. Pilot safely onboard ${target.name}.`,
           });
           unit.mission = 'RETURNING';
         } else {
@@ -713,7 +1154,7 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
     return tug;
   });
 
-  // Update Service Boats (Rescue / Fire / Patrol)
+  // Update Service Boats
   serviceBoats = serviceBoats.map((sb) => {
     const boat = { ...sb };
     if ((boat.status === 'DISPATCHED' || boat.status === 'ON_SCENE') && boat.targetEmergencyId) {
@@ -724,12 +1165,11 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       } else {
         const targetShip = emg.vesselId ? vessels.find((v) => v.id === emg.vesselId) : null;
         const tx = targetShip ? targetShip.x + 55 : emg.x + 40;
-        const tz = targetShip ? target.zSafe(targetShip.z) : emg.z + 40;
+        const tz = targetShip ? targetShip.z + 45 : emg.z + 40;
         const dist = distanceMeters(boat.x, boat.z, tx, tz);
         if (dist < 40) {
           boat.status = 'ON_SCENE';
           boat.speed = targetShip ? targetShip.speed : 0;
-          boat.heading = bearingDeg(boat.x, boat.z, targetShip ? targetShip.x : emg.x, targetShip ? targetShip.z : emg.z);
         } else {
           const brg = bearingDeg(boat.x, boat.z, tx, tz);
           boat.heading = brg;
@@ -772,10 +1212,10 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
     const tugAssisting = ship ? ship.tugboatIds.length > 0 : false;
 
     const canResolve =
-      (updated.type === 'FIRE_ONBOARD' && fireOnScene && updated.elapsedActiveSec > 15) ||
-      (updated.type === 'ENGINE_FAILURE' && (tugAssisting || rescueOnScene) && updated.elapsedActiveSec > 18) ||
-      (updated.type === 'STEERING_FAILURE' && tugAssisting && updated.elapsedActiveSec > 16) ||
-      ((updated.type === 'MEDICAL_EMERGENCY' || updated.type === 'OIL_SPILL') && rescueOnScene && updated.elapsedActiveSec > 15);
+      (updated.type === 'FIRE_ONBOARD' && fireOnScene && updated.elapsedActiveSec > 14) ||
+      (updated.type === 'ENGINE_FAILURE' && (tugAssisting || rescueOnScene) && updated.elapsedActiveSec > 16) ||
+      (updated.type === 'STEERING_FAILURE' && tugAssisting && updated.elapsedActiveSec > 14) ||
+      (rescueOnScene && updated.elapsedActiveSec > 14);
 
     if (canResolve) {
       updated.active = false;
@@ -785,53 +1225,55 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       if (ship) {
         vessels = vessels.map((v) =>
           v.id === ship.id
-            ? appendVesselHistory({ ...v, emergency: 'NONE' }, newSimTimeSec, `Emergency (${updated.type}) resolved by port response units.`)
+            ? appendVesselHistory({ ...v, emergency: 'NONE' }, newSimTimeSec, `Emergency (${updated.type}) resolved.`)
             : v
         );
       }
-      helperLog('EMERGENCY', `Emergency Resolved: ${updated.title}`, 'Response units cleared incident. Normal port operations may resume.');
+      helperLog(ship?.name ?? 'PORT', 'EMERGENCY', 'Emergency Resolved', 'CLEARED', updated.title);
       helperRadio({
         channel: 16,
-        sender: ship ? ship.name : 'SAR Control',
+        sender: ship ? ship.name : 'Emergency Services',
         recipient: state.vtsCallSign,
-        text: `${state.vtsCallSign}, emergency aboard ${ship?.name ?? 'vessel'} is now under control and resolved. Thank you for rapid response.`,
-        direction: 'RX',
+        role: 'EMERGENCY',
+        text: `${state.vtsCallSign}, incident involving ${ship?.name ?? 'vessel'} is under control and resolved.`,
       });
     }
     return updated;
   });
 
-  // Dynamic Traffic Spawning
+  // Spawn Incoming AI Traffic & Automatically Generate/Lock Route!
   let nextTrafficSpawnInSec = state.nextTrafficSpawnInSec - dt;
-  const activeApproaching = vessels.filter((v) => v.navStatus !== 'DEPARTED').length;
-  if (nextTrafficSpawnInSec <= 0 && activeApproaching < 9 && state.mode !== 'TRAINING') {
+  const activeCount = vessels.filter((v) => v.navStatus !== 'DEPARTED').length;
+  let newShipIdToRoute: string | null = null;
+
+  if (nextTrafficSpawnInSec <= 0 && activeCount < 8 && state.mode !== 'TUTORIAL') {
     const tpl = VESSEL_TEMPLATES[Math.floor(Math.random() * VESSEL_TEMPLATES.length)];
-    const zOffset = -260 + Math.random() * 520;
+    const zOffset = -220 + Math.random() * 440;
     const suffix = Math.floor(10 + Math.random() * 89);
+    const newId = nextId('v');
     const newShip: Vessel = {
       ...tpl,
-      id: nextId('v'),
+      id: newId,
       name: `${tpl.name} ${suffix}`,
       callSign: `${tpl.callSign.slice(0, 3)}${suffix}`,
       mmsi: String(210000000 + Math.floor(Math.random() * 780000000)),
-      x: 2150,
+      x: 2050,
       z: zOffset,
       heading: 270,
       cog: 270,
-      speed: 8.5,
-      targetSpeed: 5.0,
+      speed: 7.5,
+      targetSpeed: 0,
       targetCourse: null,
       navStatus: 'APPROACHING',
-      etaStr: formatSimTime(newSimTimeSec + 480),
+      etaStr: formatSimTime(newSimTimeSec + 420),
       requestedDepartureTime: '--:--',
-      arrivalAccepted: false,
-      arrivalRejected: false,
+      arrivalRequested: true,
       entryAuthorized: false,
       departureRequested: false,
-      departureApproved: false,
       departureAuthorized: false,
       cargoProgress: 0,
       assignedBerthId: null,
+      berthConfirmed: false,
       assignedChannelId: null,
       pilotId: null,
       pilotBoarded: false,
@@ -841,27 +1283,36 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
       followingRoute: false,
       holdingPosition: false,
       emergency: 'NONE',
-      trail: [{ x: 2250, z: zOffset }],
-      actionHistory: [{ simTime: formatSimTime(newSimTimeSec), text: 'Entered VTS approach sector. Requesting arrival.' }],
+      trail: [{ x: 2180, z: zOffset }],
+      actionHistory: [{ simTime: formatSimTime(newSimTimeSec), text: 'Approached VTS sector and requested harbour entry.' }],
     };
     vessels = [...vessels, newShip];
-    helperLog('ARRIVAL', `New Arrival Request: ${newShip.name}`, `${newShip.type} (LOA ${newShip.length}m, Draft ${newShip.draft}m) approaching Sea Buoy.`);
+    helperLog(newShip.name, 'ARRIVAL', 'New Arrival Request', 'APPROACHING', `${newShip.type} · ${newShip.length}m · Draft ${newShip.draft}m`);
+    helperNotif({
+      code: 'NEW ARRIVAL REQUEST',
+      message: `${newShip.name} (${newShip.type.replace(/_/g, ' ')}) requesting entry.`,
+      severity: 'INFO',
+      vesselId: newShip.id,
+    });
     helperRadio({
       channel: 12,
       sender: newShip.name,
       recipient: state.vtsCallSign,
-      text: `${state.vtsCallSign}, ${newShip.name} approaching outer sector. Requesting arrival clearance.`,
-      direction: 'RX',
+      role: 'SHIP_CAPTAIN',
+      text: `${state.vtsCallSign}, ${newShip.name} requesting permission to enter harbour.`,
     });
-    nextTrafficSpawnInSec = state.mode === 'CHALLENGE' ? 95 : 170;
+    newShipIdToRoute = newId;
+    nextTrafficSpawnInSec = state.mode === 'CHALLENGE' ? 85 : 150;
   }
 
-  // Dynamic Emergency Spawning in Challenge / Emergency mode
+  // Dynamic Emergency Spawning in Challenge Mode
   let nextEmergencyInSec = state.nextEmergencyInSec - dt;
+  const vesselsNeedingAltRoute: Array<{ id: string; dir: 'INBOUND' | 'OUTBOUND' }> = [];
+
   if (
     nextEmergencyInSec <= 0 &&
-    (state.mode === 'CHALLENGE' || state.mode === 'EMERGENCY') &&
-    emergencies.filter((e) => e.active).length < 2
+    state.mode === 'CHALLENGE' &&
+    emergencies.filter((e) => e.active).length < 1
   ) {
     const candidates = vessels.filter((v) => v.navStatus !== 'DEPARTED' && v.navStatus !== 'BERTHED' && v.emergency === 'NONE');
     if (candidates.length > 0) {
@@ -876,7 +1327,7 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
         x: victim.x,
         z: victim.z,
         title: `${chosenType.replace(/_/g, ' ')} — ${victim.name}`,
-        description: `Vessel reported ${chosenType.replace(/_/g, ' ').toLowerCase()} inside VTS sector.`,
+        description: `Vessel declared ${chosenType.replace(/_/g, ' ').toLowerCase()} inside VTS sector.`,
         active: true,
         resolved: false,
         rescueDispatched: false,
@@ -886,26 +1337,94 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
         elapsedActiveSec: 0,
       };
       emergencies = [emg, ...emergencies];
-      vessels = vessels.map((v) =>
-        v.id === victim.id
-          ? appendVesselHistory({ ...v, emergency: chosenType }, newSimTimeSec, `MAYDAY: ${chosenType} declared!`)
-          : v
-      );
-      helperLog('EMERGENCY', emg.title, emg.description, 'ALERT');
+      vessels = vessels.map((v) => {
+        if (v.id === victim.id) {
+          return appendVesselHistory(
+            {
+              ...v,
+              emergency: chosenType,
+              holdingPosition: true,
+              route: v.route ? { ...v.route, status: 'WARNING_REVIEW', safetyStatus: 'UNSAFE' } : null,
+            },
+            newSimTimeSec,
+            `EMERGENCY: ${chosenType}`
+          );
+        }
+        // Hold nearby ships on APPROVED routes in the same channel and flag for alternative AI routing
+        if (
+          v.route &&
+          v.route.status === 'APPROVED' &&
+          v.assignedChannelId &&
+          v.assignedChannelId === victim.assignedChannelId &&
+          distanceMeters(v.x, v.z, victim.x, victim.z) < 600
+        ) {
+          vesselsNeedingAltRoute.push({ id: v.id, dir: v.route.direction });
+          return appendVesselHistory(
+            {
+              ...v,
+              holdingPosition: true,
+              route: {
+                ...v.route,
+                status: 'WARNING_REVIEW',
+                safetyStatus: 'REVIEW_REQUIRED',
+                safetyWarnings: [...v.route.safetyWarnings, `Adjacent vessel ${victim.name} emergency`],
+              },
+            },
+            newSimTimeSec,
+            `Held safely due to emergency involving ${victim.name}. AI generating alternative route.`
+          );
+        }
+        return v;
+      });
+      helperLog(victim.name, 'EMERGENCY', emg.title, 'ACTIVE', emg.description, 'ALERT');
+      helperNotif({
+        code: 'EMERGENCY ALERT',
+        message: emg.title,
+        severity: 'ALERT',
+        vesselId: victim.id,
+      });
       helperRadio({
         channel: 16,
         sender: victim.name,
         recipient: 'All Stations / Port Control',
-        text: `MAYDAY, ${state.vtsCallSign}, ${victim.name} reporting ${chosenType.replace(/_/g, ' ').toLowerCase()} at current position! Request immediate assistance!`,
-        direction: 'RX',
+        role: 'EMERGENCY',
+        text: `MAYDAY, ${state.vtsCallSign}, ${victim.name} reporting ${chosenType.replace(/_/g, ' ').toLowerCase()}! Request assistance!`,
       });
     }
-    nextEmergencyInSec = state.mode === 'EMERGENCY' ? 120 : 210;
+    nextEmergencyInSec = 190;
   }
 
   const cpaAlerts = computeCpaAlerts(vessels);
+  for (const alert of cpaAlerts) {
+    if (alert.severity === 'CRITICAL') {
+      const prevAlert = state.cpaAlerts.find((a) => a.id === alert.id && a.severity === 'CRITICAL');
+      if (!prevAlert) {
+        helperLog(
+          `${alert.vesselAName} / ${alert.vesselBName}`,
+          'COLLISION',
+          'Critical CPA Collision Risk',
+          'WARNING',
+          `CPA ${alert.cpaNm} NM · TCPA ${alert.tcpaMin} min`,
+          'ALERT'
+        );
+        helperNotif({
+          code: 'COLLISION WARNING',
+          message: `CPA ${alert.cpaNm} NM between ${alert.vesselAName} and ${alert.vesselBName}. Hold or re-route traffic.`,
+          severity: 'ALERT',
+          vesselId: alert.vesselAId,
+        });
+        helperRadio({
+          channel: 12,
+          sender: state.vtsCallSign,
+          recipient: `${alert.vesselAName}, ${alert.vesselBName}`,
+          role: 'PORT_CONTROL',
+          text: `${alert.vesselAName}, ${alert.vesselBName}, ${state.vtsCallSign}. Collision warning, CPA ${alert.cpaNm} nautical miles. Reduce speed and keep clear.`,
+        });
+      }
+    }
+  }
 
-  return {
+  let nextState: SimulationState = {
     ...state,
     simTimeSec: newSimTimeSec,
     timeOfDayHours: newTimeOfDay,
@@ -921,313 +1440,25 @@ export function stepSimulation(state: SimulationState, realDeltaSec: number): Si
     cpaAlerts,
     radioHistory,
     logbook,
+    notifications,
     career,
     nextTrafficSpawnInSec,
     nextEmergencyInSec,
   };
-}
 
-// Helper for service boat z offset
-const target = {
-  zSafe(z: number) {
-    return z + 45;
-  },
-};
-
-export function executeVesselCommand(
-  state: SimulationState,
-  vesselId: string,
-  command: string,
-  numericValue?: number
-): { nextState: SimulationState; executed: boolean; feedback: string } {
-  const vessel = state.vessels.find((v) => v.id === vesselId);
-  if (!vessel) return { nextState: state, executed: false, feedback: 'Vessel not found.' };
-
-  let updatedVessel = { ...vessel };
-  let logTitle = '';
-  let feedback = '';
-
-  switch (command) {
-    case 'HOLD_POSITION': {
-      updatedVessel.holdingPosition = true;
-      updatedVessel.targetSpeed = 0;
-      if (updatedVessel.navStatus === 'APPROACHING') updatedVessel.navStatus = 'HOLDING';
-      logTitle = `Command: ${vessel.name} HOLD POSITION`;
-      feedback = 'Holding position as instructed.';
-      break;
-    }
-    case 'STOP': {
-      updatedVessel.holdingPosition = true;
-      updatedVessel.targetSpeed = 0;
-      logTitle = `Command: ${vessel.name} ALL STOP`;
-      feedback = 'Engines stopped, reducing way.';
-      break;
-    }
-    case 'PROCEED':
-    case 'FOLLOW_ROUTE':
-    case 'PROCEED_TO_WAYPOINT': {
-      if (!updatedVessel.route || updatedVessel.route.status !== 'LOCKED') {
-        return {
-          nextState: state,
-          executed: false,
-          feedback: 'Cannot proceed on route: route is not validated and locked.',
-        };
-      }
-      if (!updatedVessel.entryAuthorized && updatedVessel.navStatus !== 'DEPARTING' && updatedVessel.navStatus !== 'ENTERING' && updatedVessel.navStatus !== 'BERTHING') {
-        return {
-          nextState: state,
-          executed: false,
-          feedback: 'Cannot proceed: channel entry authorization not yet granted.',
-        };
-      }
-      updatedVessel.holdingPosition = false;
-      updatedVessel.followingRoute = true;
-      updatedVessel.targetCourse = null;
-      updatedVessel.targetSpeed = Math.max(updatedVessel.targetSpeed, 7);
-      logTitle = `Command: ${vessel.name} PROCEED ON LOCKED ROUTE`;
-      feedback = 'Proceeding along locked navigation route.';
-      break;
-    }
-    case 'REDUCE_SPEED': {
-      const spd = numericValue !== undefined && numericValue >= 0 ? Math.min(numericValue, vessel.maxSpeed) : Math.max(2, Math.round(vessel.speed - 3));
-      updatedVessel.targetSpeed = spd;
-      updatedVessel.holdingPosition = spd === 0;
-      logTitle = `Command: ${vessel.name} REDUCE SPEED to ${spd} kt`;
-      feedback = `Reducing speed to ${spd} knots.`;
-      break;
-    }
-    case 'INCREASE_SPEED': {
-      const spd = numericValue !== undefined && numericValue > 0 ? Math.min(numericValue, vessel.maxSpeed) : Math.min(vessel.maxSpeed, Math.round(vessel.speed + 3));
-      updatedVessel.targetSpeed = spd;
-      updatedVessel.holdingPosition = false;
-      logTitle = `Command: ${vessel.name} INCREASE SPEED to ${spd} kt`;
-      feedback = `Increasing speed to ${spd} knots.`;
-      break;
-    }
-    case 'MAINTAIN_COURSE': {
-      updatedVessel.followingRoute = false;
-      updatedVessel.targetCourse = Math.round(vessel.heading);
-      logTitle = `Command: ${vessel.name} MAINTAIN COURSE ${Math.round(vessel.heading)}°`;
-      feedback = `Maintaining steady course ${Math.round(vessel.heading)} degrees.`;
-      break;
-    }
-    case 'CHANGE_COURSE': {
-      const crs = numericValue !== undefined && numericValue >= 0 ? normalizeDeg(numericValue) : normalizeDeg(vessel.heading + 15);
-      updatedVessel.followingRoute = false;
-      updatedVessel.holdingPosition = false;
-      updatedVessel.targetCourse = crs;
-      if (updatedVessel.targetSpeed < 4) updatedVessel.targetSpeed = 5;
-      logTitle = `Command: ${vessel.name} ALTER COURSE to ${Math.round(crs)}°`;
-      feedback = `Altering course to ${Math.round(crs)} degrees.`;
-      break;
-    }
-    case 'WAIT_ANCHORAGE': {
-      updatedVessel.holdingPosition = true;
-      updatedVessel.targetSpeed = 0;
-      updatedVessel.navStatus = 'ANCHORED';
-      logTitle = `Command: ${vessel.name} ANCHOR / WAIT AT ANCHORAGE`;
-      feedback = 'Dropping anchor at waiting anchorage.';
-      break;
-    }
-    case 'ENTER_HARBOUR':
-    case 'PROCEED_TO_BERTH': {
-      if (!updatedVessel.entryAuthorized) {
-        return { nextState: state, executed: false, feedback: 'Negative, awaiting formal VTS Entry Authorization.' };
-      }
-      if (!updatedVessel.route || updatedVessel.route.status !== 'LOCKED') {
-        return { nextState: state, executed: false, feedback: 'Negative, navigation route must be locked first.' };
-      }
-      const ch = state.channels.find((c) => c.id === updatedVessel.assignedChannelId);
-      if (ch && ch.status === 'CLOSED') {
-        return { nextState: state, executed: false, feedback: `Negative, ${ch.name} is currently closed.` };
-      }
-      updatedVessel.holdingPosition = false;
-      updatedVessel.followingRoute = true;
-      updatedVessel.navStatus = 'ENTERING';
-      updatedVessel.targetSpeed = 7;
-      logTitle = `Command: ${vessel.name} ENTER HARBOUR`;
-      feedback = 'Entering harbour on locked route.';
-      break;
-    }
-    case 'DEPART': {
-      if (!updatedVessel.departureAuthorized) {
-        return { nextState: state, executed: false, feedback: 'Negative, awaiting departure authorization.' };
-      }
-      if (!updatedVessel.route || updatedVessel.route.status !== 'LOCKED') {
-        return { nextState: state, executed: false, feedback: 'Negative, exit route must be locked.' };
-      }
-      updatedVessel.holdingPosition = false;
-      updatedVessel.followingRoute = true;
-      updatedVessel.navStatus = 'DEPARTING';
-      updatedVessel.targetSpeed = 6;
-      logTitle = `Command: ${vessel.name} PROCEED OUTBOUND`;
-      feedback = 'Departing berth on locked exit route.';
-      break;
-    }
-    case 'STAND_BY': {
-      logTitle = `Command: ${vessel.name} STAND BY`;
-      feedback = 'Standing by on working channel.';
-      break;
-    }
-    case 'CONFIRM_STATUS': {
-      logTitle = `Status Check: ${vessel.name}`;
-      feedback = `Position ${Math.round(vessel.x)}, ${Math.round(vessel.z)}, speed ${vessel.speed.toFixed(1)} kt, heading ${Math.round(vessel.heading)}°, status ${vessel.navStatus}.`;
-      break;
-    }
-    default:
-      return { nextState: state, executed: false, feedback: 'Standing by.' };
+  if (newShipIdToRoute) {
+    nextState = generateAndLockAiRoute(nextState, newShipIdToRoute, 'INBOUND', 0);
+  }
+  for (const depId of shipsNeedingDepartureRoute) {
+    nextState = generateAndLockAiRoute(nextState, depId, 'OUTBOUND', 0);
+  }
+  for (const alt of vesselsNeedingAltRoute) {
+    const sh = nextState.vessels.find((v) => v.id === alt.id);
+    const attempt = (sh?.route?.alternativeAttempt ?? 0) + 1;
+    nextState = generateAndLockAiRoute(nextState, alt.id, alt.dir, attempt);
   }
 
-  updatedVessel = appendVesselHistory(updatedVessel, state.simTimeSec, logTitle);
-  const vessels = state.vessels.map((v) => (v.id === vesselId ? updatedVessel : v));
-  const logbook = addLog(state, 'TRAFFIC', logTitle, feedback);
-
-  return {
-    nextState: { ...state, vessels, logbook },
-    executed: true,
-    feedback,
-  };
-}
-
-// Local deterministic maritime VHF parser fallback when API key or network is unavailable
-export function parseLocalVhfInstruction(
-  state: SimulationState,
-  transcript: string,
-  channel: number,
-  selectedShipId: string | null
-): {
-  targetShipId: string;
-  senderName: string;
-  replyText: string;
-  command: string;
-  numericValue: number;
-  proceduralRefusal: boolean;
-} {
-  const lower = transcript.toLowerCase();
-
-  // Identify target vessel by name or partial name
-  let targetShip = state.vessels.find((v) => {
-    const cleanName = v.name.toLowerCase().replace(/^(mv|mt|ms|lng)\s+/i, '');
-    return lower.includes(cleanName) || lower.includes(v.callSign.toLowerCase());
-  });
-  if (!targetShip && selectedShipId) {
-    targetShip = state.vessels.find((v) => v.id === selectedShipId);
-  }
-  if (!targetShip) {
-    targetShip = state.vessels.find((v) => v.navStatus !== 'DEPARTED');
-  }
-
-  if (!targetShip) {
-    return {
-      targetShipId: '',
-      senderName: 'All Stations',
-      replyText: 'Port Control, no active vessels in sector.',
-      command: 'NONE',
-      numericValue: -1,
-      proceduralRefusal: false,
-    };
-  }
-
-  const vts = state.vtsCallSign;
-  let command = 'CONFIRM_STATUS';
-  let numericValue = -1;
-
-  if (/\bhold\b|\bwait\b|\bstand\s*fast\b/.test(lower)) {
-    command = 'HOLD_POSITION';
-  } else if (/\ball\s*stop\b|\bstop\b/.test(lower)) {
-    command = 'STOP';
-  } else if (/\breduce\s*speed\b|\bslow\b/.test(lower)) {
-    command = 'REDUCE_SPEED';
-    const match = lower.match(/(\d+(?:\.\d+)?)\s*(?:knot|kt|knots)?/);
-    if (match) numericValue = Number(match[1]);
-  } else if (/\bincrease\s*speed\b|\bspeed\s*up\b/.test(lower)) {
-    command = 'INCREASE_SPEED';
-    const match = lower.match(/(\d+(?:\.\d+)?)\s*(?:knot|kt|knots)?/);
-    if (match) numericValue = Number(match[1]);
-  } else if (/\banchor\b|\banchorage\b/.test(lower)) {
-    command = 'WAIT_ANCHORAGE';
-  } else if (/\bchange\s*course\b|\bturn\b|\bsteer\b|\bheading\b/.test(lower)) {
-    command = 'CHANGE_COURSE';
-    const match = lower.match(/(\d{1,3})\s*(?:deg|degrees)?/);
-    if (match) numericValue = Number(match[1]);
-  } else if (/\bmaintain\s*course\b|\bsteady\b/.test(lower)) {
-    command = 'MAINTAIN_COURSE';
-  } else if (/\bdepart\b|\bleave\b|\bexit\b/.test(lower)) {
-    command = 'DEPART';
-  } else if (/\benter\b|\bberth\b|\bchannel\s*alpha\b|\bproceed\b/.test(lower)) {
-    command = targetShip.navStatus === 'READY_DEPART' ? 'DEPART' : 'ENTER_HARBOUR';
-  } else if (/\bstand\s*by\b/.test(lower)) {
-    command = 'STAND_BY';
-  }
-
-  // Validate against actual simulation truth!
-  if (command === 'ENTER_HARBOUR') {
-    const ch = state.channels.find((c) => c.id === (targetShip!.assignedChannelId ?? 'CH-ALPHA'));
-    if (ch && ch.status === 'CLOSED') {
-      return {
-        targetShipId: targetShip.id,
-        senderName: targetShip.name,
-        replyText: `${vts}, ${targetShip.name}. Negative, ${ch.name} is currently closed. Holding outside entrance on channel ${channel}.`,
-        command: 'NONE',
-        numericValue: -1,
-        proceduralRefusal: true,
-      };
-    }
-    if (!targetShip.entryAuthorized) {
-      return {
-        targetShipId: targetShip.id,
-        senderName: targetShip.name,
-        replyText: `${vts}, ${targetShip.name}. Awaiting formal Entry Authorization and locked route before entering harbour.`,
-        command: 'NONE',
-        numericValue: -1,
-        proceduralRefusal: true,
-      };
-    }
-    if (!targetShip.route || targetShip.route.status !== 'LOCKED') {
-      return {
-        targetShipId: targetShip.id,
-        senderName: targetShip.name,
-        replyText: `${vts}, ${targetShip.name}. Our inbound route is not locked yet. Standing by for locked route.`,
-        command: 'NONE',
-        numericValue: -1,
-        proceduralRefusal: true,
-      };
-    }
-  }
-
-  if (command === 'DEPART' && (!targetShip.departureAuthorized || targetShip.route?.status !== 'LOCKED')) {
-    return {
-      targetShipId: targetShip.id,
-      senderName: targetShip.name,
-      replyText: `${vts}, ${targetShip.name}. Awaiting departure authorization and locked exit route before casting off.`,
-      command: 'NONE',
-      numericValue: -1,
-      proceduralRefusal: true,
-    };
-  }
-
-  const replyMap: Record<string, string> = {
-    HOLD_POSITION: `${vts}, ${targetShip.name}. Roger, holding position.`,
-    STOP: `${vts}, ${targetShip.name}. All stop, taking way off the vessel.`,
-    REDUCE_SPEED: `${vts}, ${targetShip.name}. Reducing speed to ${numericValue >= 0 ? numericValue : Math.max(2, Math.round(targetShip.speed - 3))} knots.`,
-    INCREASE_SPEED: `${vts}, ${targetShip.name}. Increasing speed to ${numericValue > 0 ? numericValue : Math.round(targetShip.speed + 3)} knots.`,
-    WAIT_ANCHORAGE: `${vts}, ${targetShip.name}. Proceeding to wait at anchorage.`,
-    CHANGE_COURSE: `${vts}, ${targetShip.name}. Altering course to ${numericValue >= 0 ? numericValue : Math.round(normalizeDeg(targetShip.heading + 15))} degrees.`,
-    MAINTAIN_COURSE: `${vts}, ${targetShip.name}. Maintaining present course ${Math.round(targetShip.heading)} degrees.`,
-    ENTER_HARBOUR: `${vts}, ${targetShip.name}. Cleared to enter harbour on locked route. Proceeding inbound.`,
-    DEPART: `${vts}, ${targetShip.name}. Cleared for departure on locked exit route. Casting off lines.`,
-    STAND_BY: `${vts}, ${targetShip.name}. Standing by on VHF channel ${channel}.`,
-    CONFIRM_STATUS: `${vts}, ${targetShip.name}. Speed ${targetShip.speed.toFixed(1)} knots, heading ${Math.round(targetShip.heading)} degrees, status ${targetShip.navStatus.replace(/_/g, ' ')}.`,
-  };
-
-  return {
-    targetShipId: targetShip.id,
-    senderName: targetShip.name,
-    replyText: replyMap[command] ?? `${vts}, ${targetShip.name}. Copy, standing by.`,
-    command,
-    numericValue,
-    proceduralRefusal: false,
-  };
+  return nextState;
 }
 
 export function setChannelSignalAndStatus(
@@ -1240,24 +1471,273 @@ export function setChannelSignalAndStatus(
     ch.id === channelId ? { ...ch, status, signalState } : ch
   );
   const targetCh = channels.find((c) => c.id === channelId);
-  const logbook = addLog(
-    state,
-    'TRAFFIC',
-    `Channel Signal Updated: ${targetCh?.name ?? channelId}`,
-    `Status set to ${status} · IALA Signal: ${signalState.replace(/_/g, ' ')}`,
-    status === 'CLOSED' ? 'ALERT' : status === 'RESTRICTED' ? 'WARN' : 'INFO'
-  );
-  return { ...state, channels, logbook };
+  let nextState: SimulationState = {
+    ...state,
+    channels,
+    logbook: addLog(
+      state,
+      'CHANNEL',
+      'SIGNAL',
+      `Channel ${status}: ${targetCh?.name ?? channelId}`,
+      status,
+      `Signal set to ${signalState.replace(/_/g, ' ')}`,
+      status === 'CLOSED' ? 'ALERT' : status === 'RESTRICTED' ? 'WARN' : 'INFO'
+    ),
+    radioHistory: addRadioMsg(state, {
+      channel: 12,
+      sender: state.vtsCallSign,
+      recipient: 'All Ships',
+      role: 'PORT_CONTROL',
+      text: `All stations, ${state.vtsCallSign}. ${targetCh?.name ?? channelId} is now ${status}.`,
+    }),
+  };
+
+  if (status === 'CLOSED') {
+    nextState = {
+      ...nextState,
+      notifications: addNotification(nextState, {
+        code: 'CHANNEL CLOSED',
+        message: `${targetCh?.name ?? channelId} closed. Affected movements held safely.`,
+        severity: 'ALERT',
+      }),
+    };
+    const affected = nextState.vessels.filter(
+      (v) => v.route?.channelId === channelId && (v.followingRoute || v.route.status === 'APPROVED')
+    );
+    for (const v of affected) {
+      nextState = {
+        ...nextState,
+        vessels: nextState.vessels.map((sh) =>
+          sh.id === v.id
+            ? appendVesselHistory(
+                {
+                  ...sh,
+                  holdingPosition: true,
+                  targetSpeed: 0,
+                  route: sh.route
+                    ? {
+                        ...sh.route,
+                        status: 'WARNING_REVIEW',
+                        safetyStatus: 'UNSAFE',
+                        conflicts: [`${targetCh?.name ?? channelId} is CLOSED`],
+                      }
+                    : null,
+                },
+                nextState.simTimeSec,
+                `Held safely: ${targetCh?.name ?? channelId} closed.`
+              )
+            : sh
+        ),
+      };
+    }
+  }
+
+  return nextState;
 }
 
 export function setWeatherCondition(state: SimulationState, condition: WeatherCondition): SimulationState {
   const weather = createWeatherForPreset('DYNAMIC', condition);
+  return {
+    ...state,
+    weather,
+    logbook: addLog(
+      state,
+      'WEATHER',
+      'SYSTEM',
+      `Weather Updated: ${condition.replace(/_/g, ' ')}`,
+      condition,
+      `Wind ${weather.windSpeedKnots} kt · Vis ${weather.visibilityNm} NM · Sea ${weather.seaState}`,
+      condition === 'STORM' || condition === 'FOG' ? 'WARN' : 'INFO'
+    ),
+  };
+}
+
+export function assignPilotToVessel(
+  state: SimulationState,
+  vesselId: string,
+  pilotId: string
+): { nextState: SimulationState; ok: boolean; reason?: string } {
+  const pilot = state.pilots.find((p) => p.id === pilotId);
+  const ship = state.vessels.find((v) => v.id === vesselId);
+  if (!pilot || !ship) return { nextState: state, ok: false, reason: 'Blocked: Pilot or vessel not found.' };
+  if (pilot.status !== 'AVAILABLE') {
+    return { nextState: state, ok: false, reason: `Blocked: ${pilot.name} is currently ${pilot.status}.` };
+  }
+  const pilots = state.pilots.map((p) =>
+    p.id === pilotId
+      ? { ...p, status: 'DISPATCHED' as const, assignedVesselId: vesselId, locationLabel: `Boarding ${ship.name}` }
+      : p
+  );
+  const pilotBoats = state.pilotBoats.map((pb) =>
+    pb.id === pilot.pilotBoatId
+      ? { ...pb, assignedPilotId: pilotId, targetVesselId: vesselId, mission: 'GOING_TO_SHIP' as const }
+      : pb
+  );
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory({ ...v, pilotId }, state.simTimeSec, `Harbour Pilot ${pilot.name} dispatched via ${pilot.pilotBoatId}.`)
+      : v
+  );
+  const logbook = addLog(state, ship.name, 'PILOT', 'Assign Pilot', 'DISPATCHED', `${pilot.name} via ${pilot.pilotBoatId}`);
+  const radioHistory = addRadioMsg(state, {
+    channel: 9,
+    sender: state.vtsCallSign,
+    recipient: pilot.pilotBoatId,
+    role: 'PORT_CONTROL',
+    text: `${pilot.pilotBoatId}, ${state.vtsCallSign}. Proceed to ${ship.name} with ${pilot.name} for boarding.`,
+  });
+  return { nextState: { ...state, pilots, pilotBoats, vessels, logbook, radioHistory }, ok: true };
+}
+
+export function releasePilotFromDuty(state: SimulationState, pilotId: string): SimulationState {
+  const pilot = state.pilots.find((p) => p.id === pilotId);
+  if (!pilot) return state;
+  const pilots = state.pilots.map((p) =>
+    p.id === pilotId ? { ...p, status: 'AVAILABLE' as const, assignedVesselId: null, locationLabel: 'Pilot Station' } : p
+  );
+  const vessels = state.vessels.map((v) =>
+    v.id === pilot.assignedVesselId ? { ...v, pilotId: null, pilotBoarded: false } : v
+  );
+  const logbook = addLog(state, pilot.name, 'PILOT', 'Release Pilot', 'AVAILABLE', 'Returned to Pilot Station');
+  return { ...state, pilots, vessels, logbook };
+}
+
+export function assignTugToVessel(
+  state: SimulationState,
+  vesselId: string,
+  tugId: string
+): { nextState: SimulationState; ok: boolean; reason?: string } {
+  const tug = state.tugboats.find((t) => t.id === tugId);
+  const ship = state.vessels.find((v) => v.id === vesselId);
+  if (!tug || !ship) return { nextState: state, ok: false, reason: 'Blocked: Tugboat or vessel not found.' };
+  if (tug.status !== 'STANDBY') {
+    return { nextState: state, ok: false, reason: `Blocked: ${tug.name} is ${tug.status}.` };
+  }
+  const tugboats = state.tugboats.map((t) =>
+    t.id === tugId ? { ...t, status: 'DISPATCHED' as const, operation: 'ESCORT' as const, assignedVesselId: vesselId } : t
+  );
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          { ...v, tugboatIds: v.tugboatIds.includes(tugId) ? v.tugboatIds : [...v.tugboatIds, tugId] },
+          state.simTimeSec,
+          `Tugboat ${tug.name} (${tug.bollardPullTons}t) dispatched.`
+        )
+      : v
+  );
+  const logbook = addLog(state, ship.name, 'TUG', 'Assign Tugboat', 'DISPATCHED', `${tug.name} (${tug.bollardPullTons}t BP)`);
+  const radioHistory = addRadioMsg(state, {
+    channel: 14,
+    sender: state.vtsCallSign,
+    recipient: tug.name,
+    role: 'PORT_CONTROL',
+    text: `${tug.name}, ${state.vtsCallSign}. Proceed to assist ${ship.name}.`,
+  });
+  return { nextState: { ...state, tugboats, vessels, logbook, radioHistory }, ok: true };
+}
+
+export function releaseTugboat(state: SimulationState, tugId: string): SimulationState {
+  const tug = state.tugboats.find((t) => t.id === tugId);
+  if (!tug) return state;
+  const tugboats = state.tugboats.map((t) =>
+    t.id === tugId ? { ...t, status: 'RETURNING' as const, operation: 'NONE' as const, assignedVesselId: null } : t
+  );
+  const vessels = state.vessels.map((v) =>
+    v.id === tug.assignedVesselId ? { ...v, tugboatIds: v.tugboatIds.filter((id) => id !== tugId) } : v
+  );
+  const logbook = addLog(state, tug.name, 'TUG', 'Release Tugboat', 'RETURNING', 'Returning to Tugboat Station');
+  return { ...state, tugboats, vessels, logbook };
+}
+
+export function confirmShipBerth(
+  state: SimulationState,
+  vesselId: string,
+  berthId?: string
+): { nextState: SimulationState; ok: boolean; reason?: string } {
+  const ship = state.vessels.find((v) => v.id === vesselId);
+  if (!ship) return { nextState: state, ok: false, reason: 'Blocked: Vessel not found.' };
+  const targetId = berthId ?? ship.assignedBerthId;
+  const berth = state.berths.find((b) => b.id === targetId);
+  if (!berth) return { nextState: state, ok: false, reason: 'Blocked: No compatible berth selected.' };
+
+  const compat = isBerthCompatible(berth, ship);
+  if (!compat.ok) return { nextState: state, ok: false, reason: `Blocked: ${compat.reason}` };
+
+  const berths = state.berths.map((b) => {
+    if (b.currentVesselId === vesselId && b.id !== berth.id && b.status === 'RESERVED') {
+      return { ...b, status: 'AVAILABLE' as const, currentVesselId: null, expectedAvailableTime: 'NOW' };
+    }
+    if (b.id === berth.id) {
+      return { ...b, status: 'RESERVED' as const, currentVesselId: vesselId };
+    }
+    return b;
+  });
+
+  const berthChanged = ship.assignedBerthId !== berth.id;
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          { ...v, assignedBerthId: berth.id, berthConfirmed: true },
+          state.simTimeSec,
+          `Berth ${berth.code} (${berth.terminalName}) confirmed.`
+        )
+      : v
+  );
+  const logbook = addLog(state, ship.name, 'BERTH', 'Confirm Berth', 'RESERVED (YELLOW)', `${berth.code} confirmed`);
+  let next: SimulationState = { ...state, berths, vessels, logbook };
+  if (berthChanged) {
+    next = generateAndLockAiRoute(next, vesselId, 'INBOUND', (ship.route?.alternativeAttempt ?? 0) + 1);
+  }
+  return { nextState: next, ok: true };
+}
+
+export function toggleBerthMaintenance(state: SimulationState, berthId: string): SimulationState {
+  const berth = state.berths.find((b) => b.id === berthId);
+  if (!berth || berth.status === 'OCCUPIED') return state;
+  const nextStatus = berth.status === 'MAINTENANCE' ? 'AVAILABLE' : 'MAINTENANCE';
+  const berths = state.berths.map((b) =>
+    b.id === berthId
+      ? {
+          ...b,
+          status: nextStatus as Berth['status'],
+          currentVesselId: nextStatus === 'MAINTENANCE' ? null : b.currentVesselId,
+          expectedAvailableTime: nextStatus === 'MAINTENANCE' ? 'MAINT' : 'NOW',
+        }
+      : b
+  );
   const logbook = addLog(
     state,
-    'SYSTEM',
-    `Weather Condition Updated: ${condition.replace(/_/g, ' ')}`,
-    `Wind ${weather.windSpeedKnots} kt @ ${weather.windDirDeg}° · Visibility ${weather.visibilityNm} NM · Sea State ${weather.seaState}`,
-    condition === 'THUNDERSTORM' || condition === 'FOG' ? 'WARN' : 'INFO'
+    berth.code,
+    'BERTH',
+    `Berth ${nextStatus}`,
+    nextStatus,
+    `${berth.terminalName}`
   );
-  return { ...state, weather, logbook };
+  return { ...state, berths, logbook };
 }
+
+export function holdOrResumeVessel(
+  state: SimulationState,
+  vesselId: string,
+  hold: boolean
+): SimulationState {
+  const ship = state.vessels.find((v) => v.id === vesselId);
+  if (!ship) return state;
+  const vessels = state.vessels.map((v) =>
+    v.id === vesselId
+      ? appendVesselHistory(
+          {
+            ...v,
+            holdingPosition: hold,
+            targetSpeed: hold ? 0 : 7,
+            navStatus: hold ? 'HOLDING' : v.entryAuthorized ? 'ENTERING' : v.departureAuthorized ? 'DEPARTING' : v.navStatus,
+          },
+          state.simTimeSec,
+          hold ? 'Vessel ordered to HOLD POSITION.' : 'Vessel cleared to RESUME movement.'
+        )
+      : v
+  );
+  const logbook = addLog(state, ship.name, 'ROUTE', hold ? 'Hold Vessel' : 'Resume Vessel', hold ? 'HOLDING' : 'PROCEEDING', ship.assignedChannelId ?? 'Harbour');
+  return { ...state, vessels, logbook };
+}
+

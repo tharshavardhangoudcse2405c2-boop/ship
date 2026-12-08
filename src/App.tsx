@@ -2,62 +2,70 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Anchor,
+  ArrowDownLeft,
+  ArrowUpRight,
   Bell,
   BookOpen,
   Camera,
   CheckCircle2,
+  ChevronLeft,
   CloudRain,
   Compass,
   FileText,
   Flame,
   LayoutDashboard,
-  Maximize,
+  Navigation,
   Pause,
   Play,
   Radio,
+  Route as RouteIcon,
   Save,
+  Search,
   Settings as SettingsIcon,
   ShieldAlert,
   Ship,
   Signal,
+  Subtitles,
   Users,
   Video,
-  Waves,
   Wind,
+  X,
+  XCircle,
 } from 'lucide-react';
 import {
   CameraPreset,
   CctvStationId,
-  Channel,
   DifficultyLevel,
   GameMode,
   GameSettings,
-  IalaSignalState,
+  LogCategory,
+  NavMenuSection,
+  RadioMessage,
   ShiftType,
   SimSpeed,
   SimulationState,
   ViewMode,
   WeatherCondition,
 } from './simulation/types';
-import {
-  DEFAULT_SETTINGS,
-  createInitialSimulation,
-  formatSimTime,
-} from './simulation/portData';
+import { createInitialSimulation, formatSimTime } from './simulation/portData';
 import {
   addLog,
+  addNotification,
   addRadioMsg,
-  appendVesselHistory,
-  buildAutoRouteWaypoints,
-  computeRouteMetrics,
-  executeVesselCommand,
-  isBerthCompatible,
-  nextId,
-  parseLocalVhfInstruction,
+  approveShipRoute,
+  assignPilotToVessel,
+  assignTugToVessel,
+  authorizeVesselDeparture,
+  authorizeVesselEntry,
+  confirmShipBerth,
+  holdOrResumeVessel,
+  rejectShipRoute,
+  releasePilotFromDuty,
+  releaseTugboat,
   setChannelSignalAndStatus,
   setWeatherCondition,
   stepSimulation,
-  validateRouteAgainstState,
+  toggleBerthMaintenance,
 } from './simulation/engine';
 import {
   loadLastSave,
@@ -67,53 +75,67 @@ import {
 } from './simulation/saveLoad';
 import { maritimeAudio } from './services/radioAudio';
 import { MainMenu } from './components/MainMenu';
-import { RadarCanvas } from './components/RadarCanvas';
+import { RadarCanvas, getBerthColorHex, getRouteColorHex } from './components/RadarCanvas';
 import { Harbour3D } from './components/Harbour3D';
-import { VhfRadioConsole } from './components/VhfRadioConsole';
-import { InspectorTab, RightInspector } from './components/RightInspector';
+import { RightInspector } from './components/RightInspector';
+import { AutomaticRadioPanel } from './components/AutomaticRadioPanel';
 import {
-  LogbookModal,
   SaveLoadModal,
-  ScenarioEditorModal,
   SettingsModal,
   ShiftReportModal,
-  TrafficDashboardModal,
 } from './components/ControlRoomModals';
 
-type LeftDockTab = 'ARRIVALS' | 'DEPARTURES' | 'PILOTS' | 'TUGS' | 'BERTHS';
-type ActiveModal =
-  | null
-  | 'TRAFFIC'
-  | 'LOGBOOK'
-  | 'SAVELOAD'
-  | 'SETTINGS'
-  | 'SCENARIO'
-  | 'REPORT'
-  | 'CREDITS';
+type ActiveModal = null | 'SAVELOAD' | 'SETTINGS' | 'REPORT' | 'CREDITS';
 
 const CCTV_STATIONS: Array<{ id: CctvStationId; label: string }> = [
   { id: 'MAIN_ENTRANCE', label: 'CAM 01 · Main Entrance' },
-  { id: 'OUTER_HARBOUR', label: 'CAM 02 · Outer Harbour' },
-  { id: 'CONTAINER_TERMINAL', label: 'CAM 03 · Container Terminal' },
-  { id: 'TANKER_TERMINAL', label: 'CAM 04 · Tanker & LNG' },
-  { id: 'PASSENGER_TERMINAL', label: 'CAM 05 · Cruise Terminal' },
-  { id: 'BERTH_AREA', label: 'CAM 06 · Bulk & Cargo Quay' },
-  { id: 'ANCHORAGE', label: 'CAM 07 · Outer Anchorage' },
-  { id: 'TUGBOAT_STATION', label: 'CAM 08 · Tugboat Station' },
+  { id: 'CONTAINER_TERMINAL', label: 'CAM 02 · Container Terminal' },
+  { id: 'OIL_TERMINAL', label: 'CAM 03 · Oil Terminal' },
+  { id: 'BERTHS', label: 'CAM 04 · Terminal Berths' },
+  { id: 'NAVIGATION_CHANNELS', label: 'CAM 05 · Navigation Channels' },
+  { id: 'ANCHORAGE', label: 'CAM 06 · Anchorage Area' },
+  { id: 'TUGBOAT_STATION', label: 'CAM 07 · Tugboat Station' },
 ];
+
+const NAV_ITEMS: Array<{
+  id: NavMenuSection;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { id: 'OVERVIEW', label: 'Harbour Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { id: 'INCOMING', label: 'Incoming Ships', icon: <ArrowDownLeft className="w-4 h-4" /> },
+  { id: 'DEPARTING', label: 'Departing Ships', icon: <ArrowUpRight className="w-4 h-4" /> },
+  { id: 'ROUTE_APPROVAL', label: 'Route Approval', icon: <RouteIcon className="w-4 h-4" /> },
+  { id: 'BERTHS', label: 'Berth Management', icon: <Anchor className="w-4 h-4" /> },
+  { id: 'SIGNALS', label: 'Signal Control', icon: <Signal className="w-4 h-4" /> },
+  { id: 'TUGBOATS', label: 'Tugboat Management', icon: <Navigation className="w-4 h-4" /> },
+  { id: 'PILOTS', label: 'Pilot Management', icon: <Users className="w-4 h-4" /> },
+  { id: 'RADIO', label: 'Automatic AI Radio', icon: <Radio className="w-4 h-4" /> },
+  { id: 'EMERGENCIES', label: 'Emergency Management', icon: <ShieldAlert className="w-4 h-4" /> },
+  { id: 'TRAFFIC_LOG', label: 'Traffic Log', icon: <FileText className="w-4 h-4" /> },
+  { id: 'SETTINGS', label: 'Settings', icon: <SettingsIcon className="w-4 h-4" /> },
+];
+
+const CAREER_SCORE_KEY = 'pcs_v2_career_score';
 
 export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [careerPoints, setCareerPoints] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(CAREER_SCORE_KEY) || '100');
+    } catch {
+      return 100;
+    }
+  });
   const [inMenu, setInMenu] = useState(true);
   const [simState, setSimState] = useState<SimulationState>(() =>
-    createInitialSimulation({ portId: 'meridian', mode: 'FREE', shift: 'MORNING' })
+    createInitialSimulation({ portId: 'meridian', mode: 'FREE_PLAY', shift: 'MORNING' })
   );
   const simRef = useRef<SimulationState>(simState);
 
   const [viewMode, setViewMode] = useState<ViewMode>('SPLIT');
-  const [leftTab, setLeftTab] = useState<LeftDockTab>('ARRIVALS');
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('ARRIVAL');
-  const [routeEditMode, setRouteEditMode] = useState(false);
+  const [activeNav, setActiveNav] = useState<NavMenuSection>('ROUTE_APPROVAL');
+  const [drawerOpen, setDrawerOpen] = useState(true);
 
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('OVERVIEW');
   const [cctvActive, setCctvActive] = useState(false);
@@ -124,21 +146,12 @@ export default function App() {
   const cctvPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
-  const [showWeatherPopover, setShowWeatherPopover] = useState(false);
-  const [showSignalsPopover, setShowSignalsPopover] = useState(false);
-  const [showEmergencyBar, setShowEmergencyBar] = useState(false);
-  const [toastMsg, setToastMsg] = useState<{ text: string; tone: 'INFO' | 'WARN' | 'ALERT' } | null>(null);
-  const [pttHeld, setPttHeld] = useState(false);
-
-  const notify = useCallback((text: string, tone: 'INFO' | 'WARN' | 'ALERT' = 'INFO') => {
-    setToastMsg({ text, tone });
-  }, []);
-
-  useEffect(() => {
-    if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(null), 4200);
-    return () => clearTimeout(t);
-  }, [toastMsg]);
+  const [showWeatherMenu, setShowWeatherMenu] = useState(false);
+  const [activeSubtitle, setActiveSubtitle] = useState<RadioMessage | null>(null);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(new Set());
+  const [logSearch, setLogSearch] = useState('');
+  const [logCategory, setLogCategory] = useState<'ALL' | LogCategory>('ALL');
+  const [aiAvailable, setAiAvailable] = useState(false);
 
   const commitSim = useCallback((updater: (prev: SimulationState) => SimulationState) => {
     const next = updater(simRef.current);
@@ -146,11 +159,39 @@ export default function App() {
     setSimState(next);
   }, []);
 
-  // Main Simulation Loop (10 Hz UI sync + smooth 100ms physics step)
+  // Check if Gemini AI server endpoint is available
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.aiAvailable) setAiAvailable(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Connect live subtitle listener
+  useEffect(() => {
+    maritimeAudio.setSubtitleListener((msg) => setActiveSubtitle(msg));
+    return () => maritimeAudio.setSubtitleListener(null);
+  }, []);
+
+  // Persist career score peak
+  useEffect(() => {
+    if (simState.career.score > careerPoints) {
+      setCareerPoints(simState.career.score);
+      try {
+        localStorage.setItem(CAREER_SCORE_KEY, String(simState.career.score));
+      } catch {
+        // ignore storage error
+      }
+    }
+  }, [simState.career.score, careerPoints]);
+
+  // Main 10 Hz simulation loop
   useEffect(() => {
     if (inMenu) return;
     let last = performance.now();
-    const interval = setInterval(() => {
+    const id = window.setInterval(() => {
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
@@ -159,19 +200,25 @@ export default function App() {
       simRef.current = next;
       setSimState(next);
     }, 100);
-    return () => clearInterval(interval);
+    return () => window.clearInterval(id);
   }, [inMenu]);
 
-  // Auto-save every 45 seconds
+  // Autosave every 45s
   useEffect(() => {
     if (inMenu) return;
-    const id = setInterval(() => {
+    const id = window.setInterval(() => {
       saveGameToSlot('autosave', 'Automatic Checkpoint', simRef.current);
     }, 45000);
-    return () => clearInterval(id);
+    return () => window.clearInterval(id);
   }, [inMenu]);
 
-  // Audio feedback for new CPA alerts or emergencies
+  // Enqueue any new AI-to-AI radio transmissions automatically
+  useEffect(() => {
+    if (inMenu) return;
+    maritimeAudio.enqueueRadioMessages(simState.radioHistory, settings);
+  }, [simState.radioHistory, inMenu, settings]);
+
+  // Audio alarms for new emergencies / critical CPA
   const prevCpaCountRef = useRef(0);
   const prevEmgCountRef = useRef(0);
   useEffect(() => {
@@ -179,63 +226,37 @@ export default function App() {
     const activeEmg = simState.emergencies.filter((e) => e.active).length;
     if (activeEmg > prevEmgCountRef.current) {
       maritimeAudio.playAlarm('EMERGENCY');
-      setShowEmergencyBar(true);
     }
     prevEmgCountRef.current = activeEmg;
 
-    if (simState.cpaAlerts.length > prevCpaCountRef.current && settings.gameplay.collisionAssistance) {
+    const critCpa = simState.cpaAlerts.filter((a) => a.severity === 'CRITICAL').length;
+    if (critCpa > prevCpaCountRef.current && settings.gameplay.collisionAssistance) {
       maritimeAudio.playAlarm('CPA');
     }
-    prevCpaCountRef.current = simState.cpaAlerts.length;
+    prevCpaCountRef.current = critCpa;
   }, [simState.emergencies, simState.cpaAlerts, inMenu, settings.gameplay.collisionAssistance]);
 
-  // Keyboard Shortcuts (F1-F11, Space, Esc, T)
+  // Keyboard shortcuts
   useEffect(() => {
     if (inMenu) return;
     const sc = settings.controls.shortcuts;
-
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.code === (sc.PTT_KEY || 'KeyT')) {
-        e.preventDefault();
-        setPttHeld(true);
-        return;
-      }
       if (e.code === 'Space' || e.key === sc.PAUSE_SIM) {
         e.preventDefault();
         commitSim((s) => ({ ...s, simSpeed: s.simSpeed === 0 ? 1 : 0 }));
-      } else if (e.key === sc.RADAR_VIEW) {
-        e.preventDefault();
-        setViewMode('RADAR');
-      } else if (e.key === sc.HARBOUR_3D_VIEW) {
+      } else if (e.key === (sc.VIEW_3D || 'F1')) {
         e.preventDefault();
         setViewMode('3D');
-      } else if (e.key === sc.SPLIT_VIEW) {
+      } else if (e.key === (sc.VIEW_RADAR || 'F2')) {
+        e.preventDefault();
+        setViewMode('RADAR');
+      } else if (e.key === (sc.VIEW_SPLIT || 'F3')) {
         e.preventDefault();
         setViewMode('SPLIT');
-      } else if (e.key === sc.SHIP_INFO || e.key === sc.ARRIVAL_PANEL) {
-        e.preventDefault();
-        setLeftTab('ARRIVALS');
-        setInspectorTab('ARRIVAL');
-      } else if (e.key === sc.DEPARTURE_PANEL) {
-        e.preventDefault();
-        setLeftTab('DEPARTURES');
-        setInspectorTab('DEPARTURE');
-      } else if (e.key === sc.ROUTE_PANEL) {
-        e.preventDefault();
-        setInspectorTab('ROUTE');
-      } else if (e.key === sc.TUG_PANEL) {
-        e.preventDefault();
-        setLeftTab('TUGS');
-      } else if (e.key === sc.PILOT_PANEL) {
-        e.preventDefault();
-        setLeftTab('PILOTS');
-      } else if (e.key === sc.WEATHER_PANEL) {
-        e.preventDefault();
-        setShowWeatherPopover((w) => !w);
-      } else if (e.key === sc.FULLSCREEN) {
+      } else if (e.key === (sc.FULLSCREEN || 'F11')) {
         e.preventDefault();
         if (!document.fullscreenElement) {
           document.documentElement.requestFullscreen().catch(() => {});
@@ -244,27 +265,68 @@ export default function App() {
         }
       } else if (e.key === 'Escape') {
         setActiveModal(null);
-        setShowWeatherPopover(false);
-        setShowSignalsPopover(false);
-        setRouteEditMode(false);
+        setShowWeatherMenu(false);
       }
     };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === (sc.PTT_KEY || 'KeyT')) {
-        setPttHeld(false);
-      }
-    };
-
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [inMenu, settings.controls.shortcuts, commitSim]);
 
-  // Start / Continue Game Handlers
+  // Optional Gemini AI Radio Dialogue Enrichment (only runs if server reports GEMINI_API_KEY active)
+  const triggerAiDialogueEnrichment = useCallback(
+    async (
+      eventType:
+        | 'ROUTE_APPROVED'
+        | 'ROUTE_REJECTED'
+        | 'ENTRY_AUTHORIZED'
+        | 'DEPARTURE_AUTHORIZED'
+        | 'CHANNEL_CLOSED',
+      vesselId: string
+    ) => {
+      if (!aiAvailable) return;
+      const cur = simRef.current;
+      const ship = cur.vessels.find((v) => v.id === vesselId);
+      if (!ship) return;
+      try {
+        const resp = await fetch('/api/radio/auto-dialogue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventType,
+            portCallSign: cur.vtsCallSign,
+            shipName: ship.name,
+            berthCode: ship.assignedBerthId,
+            channelName: ship.route?.channelId ?? ship.assignedChannelId,
+            weatherCondition: cur.weather.condition,
+            emergencyType: ship.emergency,
+          }),
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const lines = Array.isArray(data?.lines) ? data.lines : [];
+        const captainLine = lines.find(
+          (l: { role?: string; text?: string }) => l.role === 'SHIP_CAPTAIN' && l.text
+        );
+        if (captainLine?.text) {
+          commitSim((prev) => ({
+            ...prev,
+            radioHistory: addRadioMsg(prev, {
+              channel: 12,
+              sender: ship.name,
+              recipient: prev.vtsCallSign,
+              role: 'SHIP_CAPTAIN',
+              text: String(captainLine.text),
+            }),
+          }));
+        }
+      } catch {
+        // Silent fallback: deterministic engine lines already cover state accurately
+      }
+    },
+    [aiAvailable, commitSim]
+  );
+
+  // Start / Continue Game
   const handleStartNewGame = (opts: {
     portId: string;
     mode: GameMode;
@@ -275,9 +337,11 @@ export default function App() {
     const fresh = createInitialSimulation(opts);
     simRef.current = fresh;
     setSimState(fresh);
+    setDismissedNotifIds(new Set());
+    maritimeAudio.stopAllRadio();
+    maritimeAudio.markInitialRead(fresh.radioHistory.slice(1));
     setInMenu(false);
-    setShowEmergencyBar(opts.mode === 'EMERGENCY');
-    maritimeAudio.startAmbience(settings.audio);
+    maritimeAudio.startAmbience(settings.audio, settings.radio);
   };
 
   const handleContinueGame = () => {
@@ -285,13 +349,15 @@ export default function App() {
     if (saved) {
       simRef.current = saved;
       setSimState(saved);
+      setDismissedNotifIds(new Set());
+      maritimeAudio.stopAllRadio();
+      maritimeAudio.markInitialRead(saved.radioHistory);
       setInMenu(false);
-      maritimeAudio.startAmbience(settings.audio);
+      maritimeAudio.startAmbience(settings.audio, settings.radio);
     }
   };
 
-  // ==================== OPERATIONAL ACTION HANDLERS ====================
-
+  // Operational Handlers
   const handleSelectShip = useCallback(
     (id: string) => {
       commitSim((s) => ({ ...s, selectedShipId: id }));
@@ -299,573 +365,118 @@ export default function App() {
     [commitSim]
   );
 
-  const handleAcceptArrival = (vesselId: string) => {
-    commitSim((s) => {
-      const target = s.vessels.find((v) => v.id === vesselId);
-      if (!target) return s;
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory(
-              { ...v, arrivalAccepted: true, arrivalRejected: false, navStatus: 'WAITING_AUTH' },
-              s.simTimeSec,
-              'Arrival request accepted. Waiting for berth, pilot, route lock & entry authorization.'
-            )
-          : v
-      );
-      const logbook = addLog(
-        s,
-        'ARRIVAL',
-        `Arrival Accepted: ${target.name}`,
-        'Request accepted. Ship holding pending berth assignment, route lock, and entry clearance.'
-      );
-      return { ...s, vessels, logbook };
-    });
-    notify('Arrival accepted. Assign berth, pilot, route & authorize entry when ready.', 'INFO');
+  const handleApproveRoute = (vesselId: string) => {
+    commitSim((s) => approveShipRoute(s, vesselId));
+    triggerAiDialogueEnrichment('ROUTE_APPROVED', vesselId);
   };
 
-  const handleHoldArrival = (vesselId: string) => {
-    commitSim((s) => executeVesselCommand(s, vesselId, 'HOLD_POSITION').nextState);
-    notify('Hold arrival instruction issued.', 'WARN');
+  const handleRejectRoute = (vesselId: string, reason?: string) => {
+    commitSim((s) => rejectShipRoute(s, vesselId, reason));
+    triggerAiDialogueEnrichment('ROUTE_REJECTED', vesselId);
   };
 
-  const handleRejectArrival = (vesselId: string) => {
-    commitSim((s) => {
-      const target = s.vessels.find((v) => v.id === vesselId);
-      if (!target) return s;
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory(
-              { ...v, arrivalAccepted: false, arrivalRejected: true, entryAuthorized: false, holdingPosition: true, targetSpeed: 0 },
-              s.simTimeSec,
-              'Arrival request REJECTED by Port Control.'
-            )
-          : v
-      );
-      const logbook = addLog(s, 'ARRIVAL', `Arrival Rejected: ${target.name}`, 'Port Control denied harbour entry.', 'WARN');
-      return { ...s, vessels, logbook };
-    });
-    notify('Arrival request rejected.', 'WARN');
-  };
-
-  const handleAssignBerth = (vesselId: string, berthId: string) => {
-    const s = simRef.current;
-    const ship = s.vessels.find((v) => v.id === vesselId);
-    const berth = s.berths.find((b) => b.id === berthId);
-    if (!ship || !berth) return;
-    const compat = isBerthCompatible(berth, ship);
-    if (!compat.ok) {
-      notify(compat.reason ?? 'Incompatible berth.', 'ALERT');
+  const handleConfirmBerth = (vesselId: string, berthId?: string) => {
+    const res = confirmShipBerth(simRef.current, vesselId, berthId);
+    if (!res.ok) {
+      commitSim((s) => ({
+        ...s,
+        notifications: addNotification(s, {
+          code: 'ACTION BLOCKED',
+          message: res.reason ?? 'Blocked: Cannot confirm berth.',
+          severity: 'WARN',
+          vesselId,
+        }),
+      }));
       return;
     }
-    commitSim((prev) => {
-      const berths = prev.berths.map((b) => {
-        if (b.currentVesselId === vesselId && b.id !== berthId && b.status === 'RESERVED') {
-          return { ...b, status: 'AVAILABLE' as const, currentVesselId: null };
-        }
-        if (b.id === berthId) {
-          return { ...b, status: 'RESERVED' as const, currentVesselId: vesselId };
-        }
-        return b;
-      });
-      const vessels = prev.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, assignedBerthId: berthId }, prev.simTimeSec, `Allocated berth ${berth.code} (${berth.terminalName}).`)
-          : v
-      );
-      const logbook = addLog(prev, 'BERTH', `Berth Reserved: ${berth.code} → ${ship.name}`, `Max LOA ${berth.maxLength}m, Max Draft ${berth.maxDraft}m.`);
-      return { ...prev, berths, vessels, logbook };
-    });
-    notify(`Assigned berth ${berth.code} to ${ship.name}.`);
-  };
-
-  const handleSelectChannel = (vesselId: string, channelId: string) => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, assignedChannelId: channelId }, s.simTimeSec, `Assigned navigation channel ${channelId}.`)
-          : v
-      );
-      const logbook = addLog(s, 'TRAFFIC', `Channel Assigned: ${channelId} → ${ship?.name ?? ''}`, 'Channel assigned to vessel operational plan.');
-      return { ...s, vessels, logbook };
-    });
+    simRef.current = res.nextState;
+    setSimState(res.nextState);
   };
 
   const handleAssignPilot = (vesselId: string, pilotId: string) => {
-    commitSim((s) => {
-      const pilot = s.pilots.find((p) => p.id === pilotId);
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      if (!pilot || !ship || pilot.status !== 'AVAILABLE') return s;
-
-      const pilots = s.pilots.map((p) =>
-        p.id === pilotId ? { ...p, status: 'DISPATCHED' as const, assignedVesselId: vesselId, locationLabel: `En route to ${ship.name}` } : p
-      );
-      const pilotBoats = s.pilotBoats.map((pb) =>
-        pb.id === pilot.pilotBoatId
-          ? { ...pb, assignedPilotId: pilotId, targetVesselId: vesselId, mission: 'GOING_TO_SHIP' as const }
-          : pb
-      );
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, pilotId }, s.simTimeSec, `Pilot ${pilot.name} dispatched via ${pilot.pilotBoatId}.`)
-          : v
-      );
-      const logbook = addLog(s, 'PILOT', `Pilot Dispatched: ${pilot.name}`, `Boarding ${ship.name} via ${pilot.pilotBoatId}.`);
-      return { ...s, pilots, pilotBoats, vessels, logbook };
-    });
-    notify('Pilot boat launched to board vessel.');
+    const res = assignPilotToVessel(simRef.current, vesselId, pilotId);
+    if (!res.ok) {
+      commitSim((s) => ({
+        ...s,
+        notifications: addNotification(s, {
+          code: 'ACTION BLOCKED',
+          message: res.reason ?? 'Blocked: Pilot unavailable.',
+          severity: 'WARN',
+          vesselId,
+        }),
+      }));
+      return;
+    }
+    simRef.current = res.nextState;
+    setSimState(res.nextState);
   };
 
   const handleAssignTug = (vesselId: string, tugId: string) => {
-    commitSim((s) => {
-      const tug = s.tugboats.find((t) => t.id === tugId);
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      if (!tug || !ship || tug.status !== 'STANDBY') return s;
-
-      const tugboats = s.tugboats.map((t) =>
-        t.id === tugId ? { ...t, status: 'DISPATCHED' as const, operation: 'ESCORT' as const, assignedVesselId: vesselId } : t
-      );
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory(
-              { ...v, tugboatIds: v.tugboatIds.includes(tugId) ? v.tugboatIds : [...v.tugboatIds, tugId] },
-              s.simTimeSec,
-              `Tugboat ${tug.name} (${tug.bollardPullTons}t) dispatched.`
-            )
-          : v
-      );
-      const logbook = addLog(s, 'TUG', `Tugboat Dispatched: ${tug.name} → ${ship.name}`, `Bollard pull ${tug.bollardPullTons} tons.`);
-      return { ...s, tugboats, vessels, logbook };
-    });
-    notify('Tugboat dispatched to vessel.');
-  };
-
-  const handleCreateRoute = (vesselId: string, direction: 'INBOUND' | 'OUTBOUND') => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      if (!ship) return s;
-      const built = buildAutoRouteWaypoints(s, ship, direction);
-      const metrics = computeRouteMetrics(built.waypoints, 8);
-      const route = {
-        id: nextId('rt'),
-        vesselId,
-        destinationLabel: built.destinationLabel,
-        channelId: built.channelId,
-        waypoints: built.waypoints,
-        status: 'DRAFT' as const,
-        totalDistanceNm: metrics.totalDistanceNm,
-        estimatedMinutes: metrics.estimatedMinutes,
-        conflicts: [],
-        safetyWarnings: [],
-        reservedChannelIds: [built.channelId],
-      };
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, route, assignedChannelId: built.channelId, currentWaypointIdx: 0 }, s.simTimeSec, `Created ${direction} route (${route.totalDistanceNm} NM).`)
-          : v
-      );
-      const logbook = addLog(s, 'ROUTE', `Route Created: ${ship.name}`, `${built.destinationLabel} · ${route.totalDistanceNm} NM.`);
-      return { ...s, vessels, logbook };
-    });
-    setInspectorTab('ROUTE');
-    notify('Draft navigation route created. Validate and Lock route before entry.');
-  };
-
-  const handleAddWaypoint = (x: number, z: number) => {
-    const selId = simRef.current.selectedShipId;
-    if (!selId) return;
-    commitSim((s) => {
-      const vessels = s.vessels.map((v) => {
-        if (v.id !== selId) return v;
-        const baseRoute = v.route ?? {
-          id: nextId('rt'),
-          vesselId: v.id,
-          destinationLabel: 'Custom VTS Route',
-          channelId: v.assignedChannelId ?? 'CH-ALPHA',
-          waypoints: [],
-          status: 'DRAFT' as const,
-          totalDistanceNm: 0,
-          estimatedMinutes: 0,
-          conflicts: [],
-          safetyWarnings: [],
-          reservedChannelIds: [],
-        };
-        const wps = [...baseRoute.waypoints, { id: nextId('wp'), x, z, label: `WP${baseRoute.waypoints.length + 1}`, speedLimit: 8 }];
-        const metrics = computeRouteMetrics(wps, 8);
-        return {
-          ...v,
-          route: { ...baseRoute, waypoints: wps, status: 'DRAFT' as const, ...metrics },
-        };
-      });
-      return { ...s, vessels };
-    });
-  };
-
-  const handleMoveWaypoint = (wpId: string, x: number, z: number) => {
-    const selId = simRef.current.selectedShipId;
-    if (!selId) return;
-    commitSim((s) => {
-      const vessels = s.vessels.map((v) => {
-        if (v.id !== selId || !v.route) return v;
-        const wps = v.route.waypoints.map((wp) => (wp.id === wpId ? { ...wp, x, z } : wp));
-        const metrics = computeRouteMetrics(wps, 8);
-        return { ...v, route: { ...v.route, waypoints: wps, status: 'DRAFT' as const, ...metrics } };
-      });
-      return { ...s, vessels };
-    });
-  };
-
-  const handleDeleteWaypoint = (wpId: string) => {
-    const selId = simRef.current.selectedShipId;
-    if (!selId) return;
-    commitSim((s) => {
-      const vessels = s.vessels.map((v) => {
-        if (v.id !== selId || !v.route) return v;
-        const wps = v.route.waypoints.filter((wp) => wp.id !== wpId);
-        const metrics = computeRouteMetrics(wps, 8);
-        return { ...v, route: { ...v.route, waypoints: wps, status: 'DRAFT' as const, ...metrics } };
-      });
-      return { ...s, vessels };
-    });
-  };
-
-  const handleValidateRoute = (vesselId: string) => {
-    const s = simRef.current;
-    const ship = s.vessels.find((v) => v.id === vesselId);
-    if (!ship?.route) {
-      notify('Create a route first before validating.', 'WARN');
+    const res = assignTugToVessel(simRef.current, vesselId, tugId);
+    if (!res.ok) {
+      commitSim((s) => ({
+        ...s,
+        notifications: addNotification(s, {
+          code: 'ACTION BLOCKED',
+          message: res.reason ?? 'Blocked: Tugboat unavailable.',
+          severity: 'WARN',
+          vesselId,
+        }),
+      }));
       return;
     }
-    const check = validateRouteAgainstState(s, ship, ship.route);
-    commitSim((prev) => {
-      const vessels = prev.vessels.map((v) =>
-        v.id === vesselId && v.route
-          ? {
-              ...v,
-              route: {
-                ...v.route,
-                status: check.valid ? ('VALIDATED' as const) : ('DRAFT' as const),
-                conflicts: check.conflicts,
-                safetyWarnings: check.safetyWarnings,
-                reservedChannelIds: check.reservedChannelIds,
-              },
-            }
-          : v
-      );
-      return { ...prev, vessels };
-    });
-    if (check.valid) notify('Route validated cleanly — ready for Approval & Locking.');
-    else notify(`Route validation failed: ${check.conflicts[0]}`, 'ALERT');
-  };
-
-  const handleApproveRoute = (vesselId: string) => {
-    commitSim((s) => {
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId && v.route && (v.route.status === 'VALIDATED' || v.route.conflicts.length === 0)
-          ? { ...v, route: { ...v.route, status: 'APPROVED' as const } }
-          : v
-      );
-      return { ...s, vessels };
-    });
-    notify('Route approved. Lock route to reserve navigation channel.');
-  };
-
-  const handleLockRoute = (vesselId: string) => {
-    const s = simRef.current;
-    const ship = s.vessels.find((v) => v.id === vesselId);
-    if (!ship?.route) {
-      notify('Create and validate a route first.', 'WARN');
-      return;
-    }
-    const check = validateRouteAgainstState(s, ship, ship.route);
-    if (!check.valid) {
-      notify(`Cannot lock route: ${check.conflicts[0]}`, 'ALERT');
-      return;
-    }
-    commitSim((prev) => {
-      const channels = prev.channels.map((c) =>
-        check.reservedChannelIds.includes(c.id) ? { ...c, lockedByRouteId: ship.route!.id } : c
-      );
-      const vessels = prev.vessels.map((v) =>
-        v.id === vesselId && v.route
-          ? appendVesselHistory(
-              {
-                ...v,
-                route: {
-                  ...v.route,
-                  status: 'LOCKED' as const,
-                  conflicts: [],
-                  safetyWarnings: check.safetyWarnings,
-                  reservedChannelIds: check.reservedChannelIds,
-                },
-              },
-              prev.simTimeSec,
-              `Navigation route LOCKED (${v.route.channelId ?? 'Custom'}).`
-            )
-          : v
-      );
-      const logbook = addLog(prev, 'ROUTE', `Route Locked: ${ship.name}`, `Reserved resources: ${check.reservedChannelIds.join(', ')}.`);
-      return { ...prev, channels, vessels, logbook };
-    });
-    setRouteEditMode(false);
-    notify('Route LOCKED and channel resources reserved.');
-  };
-
-  const handleUnlockRoute = (vesselId: string) => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      const routeId = ship?.route?.id;
-      const channels = s.channels.map((c) => (c.lockedByRouteId === routeId ? { ...c, lockedByRouteId: null } : c));
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId && v.route
-          ? appendVesselHistory(
-              { ...v, followingRoute: false, route: { ...v.route, status: 'DRAFT' as const } },
-              s.simTimeSec,
-              'Navigation route UNLOCKED.'
-            )
-          : v
-      );
-      const logbook = addLog(s, 'ROUTE', `Route Unlocked: ${ship?.name ?? ''}`, 'Channel reservation released.');
-      return { ...s, channels, vessels, logbook };
-    });
-    notify('Route unlocked and channel released.', 'WARN');
-  };
-
-  const handleCancelRoute = (vesselId: string) => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      const routeId = ship?.route?.id;
-      const channels = s.channels.map((c) => (c.lockedByRouteId === routeId ? { ...c, lockedByRouteId: null } : c));
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId ? { ...v, followingRoute: false, route: null, currentWaypointIdx: 0 } : v
-      );
-      return { ...s, channels, vessels };
-    });
-    notify('Route cancelled.');
+    simRef.current = res.nextState;
+    setSimState(res.nextState);
   };
 
   const handleAuthorizeEntry = (vesselId: string) => {
-    const s = simRef.current;
-    const ship = s.vessels.find((v) => v.id === vesselId);
-    if (!ship) return;
-    if (!ship.arrivalAccepted) {
-      notify('Accept arrival request before authorizing entry.', 'WARN');
+    const res = authorizeVesselEntry(simRef.current, vesselId);
+    if (!res.ok) {
+      commitSim((s) => ({
+        ...s,
+        notifications: addNotification(s, {
+          code: 'ACTION BLOCKED',
+          message: res.reason ?? 'Blocked: Entry cannot be authorized yet.',
+          severity: 'WARN',
+          vesselId,
+        }),
+      }));
       return;
     }
-    if (!ship.assignedBerthId) {
-      notify('Assign an available compatible berth before authorizing entry.', 'WARN');
-      return;
-    }
-    if (!ship.route || ship.route.status !== 'LOCKED') {
-      notify('Create, validate, and LOCK the inbound route first.', 'WARN');
-      return;
-    }
-    const ch = s.channels.find((c) => c.id === (ship.route?.channelId ?? ship.assignedChannelId));
-    if (ch && ch.status === 'CLOSED') {
-      notify(`Cannot authorize entry: ${ch.name} is CLOSED.`, 'ALERT');
-      return;
-    }
-
-    commitSim((prev) => {
-      const vessels = prev.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory(
-              {
-                ...v,
-                entryAuthorized: true,
-                holdingPosition: false,
-                followingRoute: true,
-                navStatus: 'ENTERING',
-                targetSpeed: 7,
-              },
-              prev.simTimeSec,
-              `AUTHORIZED TO ENTER HARBOUR via ${ch?.name ?? 'assigned channel'} to ${v.assignedBerthId}.`
-            )
-          : v
-      );
-      const radioHistory = addRadioMsg(prev, {
-        channel: 12,
-        sender: prev.vtsCallSign,
-        recipient: ship.name,
-        text: `${ship.name}, ${prev.vtsCallSign}. Entry authorized via ${ch?.name ?? 'Channel Alpha'} to berth ${ship.assignedBerthId}. Proceed on locked route.`,
-        direction: 'TX',
-      });
-      const logbook = addLog(prev, 'ARRIVAL', `Entry Authorized: ${ship.name}`, `Proceeding inbound on locked route to ${ship.assignedBerthId}.`);
-      return { ...prev, vessels, radioHistory, logbook };
-    });
+    simRef.current = res.nextState;
+    setSimState(res.nextState);
     maritimeAudio.playShipHorn();
-    notify(`${ship.name} authorized to enter harbour!`);
-  };
-
-  // Departure Controls
-  const handleRequestDeparture = (vesselId: string) => {
-    commitSim((s) => ({
-      ...s,
-      vessels: s.vessels.map((v) =>
-        v.id === vesselId ? { ...v, departureRequested: true, navStatus: 'READY_DEPART' } : v
-      ),
-    }));
-  };
-
-  const handleApproveDeparture = (vesselId: string) => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      const vessels = s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, departureApproved: true }, s.simTimeSec, 'Departure request approved. Ready for berth clearance & exit route lock.')
-          : v
-      );
-      const logbook = addLog(s, 'DEPARTURE', `Departure Approved: ${ship?.name ?? ''}`, 'Awaiting exit route lock and final departure authorization.');
-      return { ...s, vessels, logbook };
-    });
-    notify('Departure approved. Build/Lock exit route & Clear Berth, then Authorize Departure.');
-  };
-
-  const handleHoldDeparture = (vesselId: string) => {
-    commitSim((s) => ({
-      ...s,
-      vessels: s.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory({ ...v, departureApproved: false, departureAuthorized: false, holdingPosition: true }, s.simTimeSec, 'Departure held at berth by Port Control.')
-          : v
-      ),
-    }));
-    notify('Departure held at berth.', 'WARN');
-  };
-
-  const handleClearBerth = (vesselId: string) => {
-    commitSim((s) => {
-      const ship = s.vessels.find((v) => v.id === vesselId);
-      if (!ship?.assignedBerthId) return s;
-      const berths = s.berths.map((b) =>
-        b.id === ship.assignedBerthId ? { ...b, status: 'AVAILABLE' as const, currentVesselId: null, expectedAvailableTime: 'NOW' } : b
-      );
-      const logbook = addLog(s, 'BERTH', `Berth Cleared: ${ship.assignedBerthId}`, `${ship.name} unmoored / cleared for departure.`);
-      return { ...s, berths, logbook };
-    });
-    notify('Berth cleared and marked AVAILABLE.');
+    triggerAiDialogueEnrichment('ENTRY_AUTHORIZED', vesselId);
   };
 
   const handleAuthorizeDeparture = (vesselId: string) => {
-    const s = simRef.current;
-    const ship = s.vessels.find((v) => v.id === vesselId);
-    if (!ship) return;
-    if (!ship.departureApproved) {
-      notify('Approve departure before authorizing.', 'WARN');
-      return;
-    }
-    if (!ship.route || ship.route.status !== 'LOCKED') {
-      notify('Build and LOCK exit route via Channel Bravo first.', 'WARN');
-      return;
-    }
-    const ch = s.channels.find((c) => c.id === (ship.route?.channelId ?? 'CH-BRAVO'));
-    if (ch && ch.status === 'CLOSED') {
-      notify(`Cannot depart: ${ch.name} is CLOSED.`, 'ALERT');
-      return;
-    }
-
-    commitSim((prev) => {
-      const berths = prev.berths.map((b) =>
-        b.id === ship.assignedBerthId ? { ...b, status: 'AVAILABLE' as const, currentVesselId: null, expectedAvailableTime: 'NOW' } : b
-      );
-      const vessels = prev.vessels.map((v) =>
-        v.id === vesselId
-          ? appendVesselHistory(
-              {
-                ...v,
-                departureAuthorized: true,
-                holdingPosition: false,
-                followingRoute: true,
-                navStatus: 'DEPARTING',
-                targetSpeed: 6,
-                currentWaypointIdx: 0,
-              },
-              prev.simTimeSec,
-              `DEPARTURE AUTHORIZED via ${ch?.name ?? 'Channel Bravo'}.`
-            )
-          : v
-      );
-      const radioHistory = addRadioMsg(prev, {
-        channel: 12,
-        sender: prev.vtsCallSign,
-        recipient: ship.name,
-        text: `${ship.name}, ${prev.vtsCallSign}. Cleared for departure via ${ch?.name ?? 'Channel Bravo'}. Proceed outbound on locked route.`,
-        direction: 'TX',
-      });
-      const logbook = addLog(prev, 'DEPARTURE', `Departure Authorized: ${ship.name}`, 'Vessel proceeding outbound.');
-      return { ...prev, berths, vessels, radioHistory, logbook };
-    });
-    maritimeAudio.playShipHorn();
-    notify(`${ship.name} authorized for departure!`);
-  };
-
-  const handleCancelDeparture = (vesselId: string) => {
-    commitSim((s) => ({
-      ...s,
-      vessels: s.vessels.map((v) =>
-        v.id === vesselId ? { ...v, departureRequested: false, departureApproved: false, departureAuthorized: false } : v
-      ),
-    }));
-    notify('Departure cancelled.', 'WARN');
-  };
-
-  // Pilot & Tugboat Dedicated Controls
-  const handleConfirmBoarding = (pilotId: string) => {
-    commitSim((s) => {
-      const pil = s.pilots.find((p) => p.id === pilotId);
-      if (!pil?.assignedVesselId) return s;
-      const pilots = s.pilots.map((p) => (p.id === pilotId ? { ...p, status: 'ONBOARD' as const } : p));
-      const vessels = s.vessels.map((v) =>
-        v.id === pil.assignedVesselId ? { ...v, pilotBoarded: true } : v
-      );
-      return { ...s, pilots, vessels };
-    });
-  };
-
-  const handleReleasePilot = (pilotId: string) => {
-    commitSim((s) => {
-      const pil = s.pilots.find((p) => p.id === pilotId);
-      const pilots = s.pilots.map((p) =>
-        p.id === pilotId ? { ...p, status: 'AVAILABLE' as const, assignedVesselId: null, locationLabel: 'Pilot Station' } : p
-      );
-      const vessels = s.vessels.map((v) =>
-        v.id === pil?.assignedVesselId ? { ...v, pilotId: null, pilotBoarded: false } : v
-      );
-      return { ...s, pilots, vessels };
-    });
-  };
-
-  const handleTugAction = (tugId: string, action: 'ASSIST' | 'STOP' | 'RELEASE') => {
-    commitSim((s) => {
-      const tug = s.tugboats.find((t) => t.id === tugId);
-      if (!tug) return s;
-      if (action === 'ASSIST') {
-        return {
-          ...s,
-          tugboats: s.tugboats.map((t) => (t.id === tugId ? { ...t, status: 'ASSISTING', operation: 'BOW_PUSH' } : t)),
-        };
-      }
-      if (action === 'STOP') {
-        return {
-          ...s,
-          tugboats: s.tugboats.map((t) => (t.id === tugId ? { ...t, operation: 'NONE' } : t)),
-        };
-      }
-      return {
+    const res = authorizeVesselDeparture(simRef.current, vesselId);
+    if (!res.ok) {
+      commitSim((s) => ({
         ...s,
-        tugboats: s.tugboats.map((t) =>
-          t.id === tugId ? { ...t, status: 'RETURNING', operation: 'NONE', assignedVesselId: null } : t
-        ),
-        vessels: s.vessels.map((v) =>
-          v.id === tug.assignedVesselId ? { ...v, tugboatIds: v.tugboatIds.filter((id) => id !== tugId) } : v
-        ),
-      };
-    });
+        notifications: addNotification(s, {
+          code: 'ACTION BLOCKED',
+          message: res.reason ?? 'Blocked: Departure cannot be authorized yet.',
+          severity: 'WARN',
+          vesselId,
+        }),
+      }));
+      return;
+    }
+    simRef.current = res.nextState;
+    setSimState(res.nextState);
+    maritimeAudio.playShipHorn();
+    triggerAiDialogueEnrichment('DEPARTURE_AUTHORIZED', vesselId);
   };
 
-  // Emergency Controls
   const handleEmergencyAction = (
-    action: 'GENERAL_ALARM' | 'STOP_ALL' | 'RESUME_ALL' | 'DISPATCH_RESCUE' | 'DISPATCH_FIRE' | 'NOTIFY_SERVICES'
+    action:
+      | 'GENERAL_ALARM'
+      | 'STOP_ALL'
+      | 'RESUME_ALL'
+      | 'DISPATCH_RESCUE'
+      | 'DISPATCH_FIRE'
+      | 'NOTIFY_SERVICES'
   ) => {
     commitSim((s) => {
       const activeEmg = s.emergencies.find((e) => e.active);
@@ -875,166 +486,112 @@ export default function App() {
         return {
           ...s,
           generalAlarmActive: nextAlarm,
-          logbook: addLog(s, 'EMERGENCY', nextAlarm ? 'GENERAL PORT ALARM SOUNDED' : 'General Alarm Silenced', 'Control tower alarm status toggled.', 'ALERT'),
+          logbook: addLog(
+            s,
+            'PORT',
+            'EMERGENCY',
+            nextAlarm ? 'General Alarm Sounded' : 'General Alarm Silenced',
+            nextAlarm ? 'ACTIVE' : 'CLEARED',
+            'Control tower emergency alarm toggled',
+            'ALERT'
+          ),
         };
       }
       if (action === 'STOP_ALL') {
         return {
           ...s,
           allTrafficStopped: true,
-          logbook: addLog(s, 'EMERGENCY', 'ALL HARBOUR TRAFFIC STOPPED', 'Port Control ordered immediate suspension of vessel movements.', 'ALERT'),
+          logbook: addLog(
+            s,
+            'ALL SHIPS',
+            'EMERGENCY',
+            'All Traffic Stopped',
+            'HALTED',
+            'Emergency harbour traffic suspension ordered',
+            'ALERT'
+          ),
         };
       }
       if (action === 'RESUME_ALL') {
         return {
           ...s,
           allTrafficStopped: false,
-          logbook: addLog(s, 'TRAFFIC', 'Harbour Traffic Resumed', 'Port Control lifted traffic suspension.'),
+          logbook: addLog(
+            s,
+            'ALL SHIPS',
+            'SYSTEM',
+            'Harbour Traffic Resumed',
+            'ACTIVE',
+            'Traffic suspension lifted by Port Control'
+          ),
         };
       }
       if (action === 'DISPATCH_RESCUE' && activeEmg) {
         const serviceBoats = s.serviceBoats.map((sb) =>
-          sb.kind === 'RESCUE' ? { ...sb, status: 'DISPATCHED' as const, targetEmergencyId: activeEmg.id } : sb
+          sb.kind === 'RESCUE'
+            ? { ...sb, status: 'DISPATCHED' as const, targetEmergencyId: activeEmg.id }
+            : sb
         );
-        const emergencies = s.emergencies.map((e) => (e.id === activeEmg.id ? { ...e, rescueDispatched: true } : e));
+        const emergencies = s.emergencies.map((e) =>
+          e.id === activeEmg.id ? { ...e, rescueDispatched: true } : e
+        );
         return {
           ...s,
           serviceBoats,
           emergencies,
-          logbook: addLog(s, 'EMERGENCY', 'Rescue Boat Dispatched', `Lifeboat Guardian proceeding to ${activeEmg.title}.`, 'WARN'),
+          logbook: addLog(
+            s,
+            'SAR-01',
+            'EMERGENCY',
+            'Rescue Boat Dispatched',
+            'EN ROUTE',
+            activeEmg.title,
+            'WARN'
+          ),
         };
       }
       if (action === 'DISPATCH_FIRE' && activeEmg) {
         const serviceBoats = s.serviceBoats.map((sb) =>
-          sb.kind === 'FIRE' ? { ...sb, status: 'DISPATCHED' as const, targetEmergencyId: activeEmg.id } : sb
+          sb.kind === 'FIRE'
+            ? { ...sb, status: 'DISPATCHED' as const, targetEmergencyId: activeEmg.id }
+            : sb
         );
-        const emergencies = s.emergencies.map((e) => (e.id === activeEmg.id ? { ...e, fireDispatched: true } : e));
+        const emergencies = s.emergencies.map((e) =>
+          e.id === activeEmg.id ? { ...e, fireDispatched: true } : e
+        );
         return {
           ...s,
           serviceBoats,
           emergencies,
-          logbook: addLog(s, 'EMERGENCY', 'Fireboat Dispatched', `Fireboat Poseidon proceeding to ${activeEmg.title}.`, 'WARN'),
+          logbook: addLog(
+            s,
+            'FIRE-01',
+            'EMERGENCY',
+            'Fireboat Dispatched',
+            'EN ROUTE',
+            activeEmg.title,
+            'WARN'
+          ),
         };
       }
       if (action === 'NOTIFY_SERVICES' && activeEmg) {
-        const emergencies = s.emergencies.map((e) => (e.id === activeEmg.id ? { ...e, servicesNotified: true } : e));
+        const emergencies = s.emergencies.map((e) =>
+          e.id === activeEmg.id ? { ...e, servicesNotified: true } : e
+        );
         return {
           ...s,
           emergencies,
-          logbook: addLog(s, 'EMERGENCY', 'Shore Emergency Services Notified', 'Coast Guard, Port Fire Brigade & Medical Ambulance alerted.'),
+          logbook: addLog(
+            s,
+            'SHORE SAR',
+            'EMERGENCY',
+            'Emergency Services Notified',
+            'ALERTED',
+            'Coast Guard, Port Fire Brigade & Medical alerted'
+          ),
         };
       }
       return s;
-    });
-  };
-
-  // Real VHF Voice / Gemini AI Communication Handler
-  const handleVhfTransmit = async (transcript: string, channel: number) => {
-    const s = simRef.current;
-    const selectedShip = s.vessels.find((v) => v.id === s.selectedShipId);
-
-    commitSim((prev) => ({
-      ...prev,
-      radioHistory: addRadioMsg(prev, {
-        channel,
-        sender: prev.vtsCallSign,
-        recipient: selectedShip ? selectedShip.name : 'All Stations',
-        text: transcript,
-        direction: 'TX',
-      }),
-      logbook: addLog(prev, 'RADIO', `VHF TX (CH ${channel})`, transcript),
-    }));
-
-    // Build compact simulation truth snapshot for Gemini AI
-    const snapshot = {
-      portName: s.portName,
-      simTimeStr: formatSimTime(s.simTimeSec),
-      weather: s.weather,
-      channels: s.channels.map((c) => ({ id: c.id, name: c.name, status: c.status })),
-      ships: s.vessels
-        .filter((v) => v.navStatus !== 'DEPARTED')
-        .map((v) => ({
-          id: v.id,
-          name: v.name,
-          callSign: v.callSign,
-          type: v.type,
-          speed: Number(v.speed.toFixed(1)),
-          targetSpeed: v.targetSpeed,
-          heading: Math.round(v.heading),
-          navStatus: v.navStatus,
-          arrivalAccepted: v.arrivalAccepted,
-          entryAuthorized: v.entryAuthorized,
-          departureRequested: v.departureRequested,
-          departureApproved: v.departureApproved,
-          departureAuthorized: v.departureAuthorized,
-          assignedBerthId: v.assignedBerthId,
-          assignedChannelId: v.assignedChannelId,
-          pilotStatus: v.pilotBoarded ? 'ONBOARD' : v.pilotId ? 'ASSIGNED' : 'NONE',
-          tugCount: v.tugboatIds.length,
-          routeStatus: v.route?.status ?? 'NONE',
-          emergency: v.emergency,
-        })),
-      berths: s.berths.map((b) => ({ id: b.id, code: b.code, status: b.status, currentVesselId: b.currentVesselId })),
-    };
-
-    let aiResult: {
-      targetShipId: string;
-      senderName: string;
-      replyText: string;
-      command: string;
-      numericValue: number;
-      proceduralRefusal: boolean;
-    } | null = null;
-
-    try {
-      const resp = await fetch('/api/vhf/communicate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transcript,
-          channel,
-          selectedShipId: s.selectedShipId,
-          simulationSnapshot: snapshot,
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data?.ok && data.result) {
-          aiResult = data.result;
-        }
-      }
-    } catch {
-      // Fall back to deterministic maritime VHF parser
-    }
-
-    if (!aiResult) {
-      aiResult = parseLocalVhfInstruction(simRef.current, transcript, channel, s.selectedShipId);
-    }
-
-    const res = aiResult;
-    const shipObj = simRef.current.vessels.find((v) => v.id === res.targetShipId);
-
-    if (res.targetShipId && res.command && res.command !== 'NONE' && !res.proceduralRefusal) {
-      commitSim((prev) => executeVesselCommand(prev, res.targetShipId, res.command, res.numericValue).nextState);
-    }
-
-    commitSim((prev) => ({
-      ...prev,
-      radioHistory: addRadioMsg(prev, {
-        channel,
-        sender: res.senderName || shipObj?.name || 'Vessel',
-        recipient: prev.vtsCallSign,
-        text: res.replyText,
-        direction: 'RX',
-      }),
-      logbook: addLog(prev, 'RADIO', `VHF RX (CH ${channel}) — ${res.senderName}`, res.replyText),
-    }));
-
-    maritimeAudio.speakVhfResponse(res.replyText, {
-      pitch: shipObj?.voicePitch ?? 0.95,
-      rate: shipObj?.voiceRate ?? 1.0,
-      volume: settings.audio.masterVolume * settings.radio.speechVolume,
-      enabled: settings.radio.ttsEnabled,
     });
   };
 
@@ -1043,17 +600,14 @@ export default function App() {
       <>
         <MainMenu
           settings={settings}
+          careerPoints={careerPoints}
           onStartNewGame={handleStartNewGame}
           onContinueGame={handleContinueGame}
           onOpenSettings={() => setActiveModal('SETTINGS')}
-          onOpenScenarioEditor={() => {
-            const fresh = createInitialSimulation({ portId: 'meridian', mode: 'SCENARIO_EDITOR' });
-            simRef.current = fresh;
-            setSimState(fresh);
-            setActiveModal('SCENARIO');
-          }}
           onOpenCredits={() => setActiveModal('CREDITS')}
-          onExitInfo={() => notify('Session remains open in browser tab. Close tab or select a mode to begin.', 'INFO')}
+          onExitInfo={() =>
+            window.dispatchEvent(new CustomEvent('pcs-exit-info'))
+          }
         />
         {activeModal === 'SETTINGS' && (
           <SettingsModal
@@ -1061,19 +615,7 @@ export default function App() {
             onUpdateSettings={(next) => {
               setSettings(next);
               saveSettings(next);
-              maritimeAudio.updateSettings(next.audio);
-            }}
-            onClose={() => setActiveModal(null)}
-          />
-        )}
-        {activeModal === 'SCENARIO' && (
-          <ScenarioEditorModal
-            sim={simState}
-            onApplyScenario={(updated) => {
-              simRef.current = updated;
-              setSimState(updated);
-              setInMenu(false);
-              setActiveModal(null);
+              maritimeAudio.updateSettings(next.audio, next.radio);
             }}
             onClose={() => setActiveModal(null)}
           />
@@ -1082,8 +624,8 @@ export default function App() {
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6">
             <div className="max-w-md w-full bg-[#091224] border border-slate-700 rounded p-6 text-xs space-y-3">
               <h2 className="text-base font-bold text-white">PORT CONTROL SIMULATOR</h2>
-              <p className="text-slate-300">
-                Built as a full-featured maritime Vessel Traffic Service (VTS) command simulation featuring synchronized 2D ARPA Radar, Three.js 3D Harbour visualization, route locking, pilot & tugboat operations, and live voice VHF communications.
+              <p className="text-slate-300 leading-relaxed">
+                Desktop-grade Maritime Vessel Traffic Service (VTS) command simulation featuring automated AI route planning & locking, harbour master route approval and movement authorization, synchronized 2D ARPA Radar and 3D Harbour scenes, and autonomous AI-to-AI VHF radio communications.
               </p>
               <button
                 type="button"
@@ -1099,52 +641,113 @@ export default function App() {
     );
   }
 
-  const selectedVessel = simState.vessels.find((v) => v.id === simState.selectedShipId) ?? null;
-  const activeEmergencies = simState.emergencies.filter((e) => e.active);
-  const arrivalsList = simState.vessels.filter(
-    (v) => v.navStatus === 'APPROACHING' || v.navStatus === 'WAITING_AUTH' || v.navStatus === 'HOLDING' || v.navStatus === 'ANCHORED' || v.navStatus === 'ENTERING' || v.navStatus === 'BERTHING'
+  // Computed Top-Bar Telemetry
+  const incomingShips = simState.vessels.filter(
+    (v) =>
+      v.navStatus === 'APPROACHING' ||
+      v.navStatus === 'WAITING_AUTH' ||
+      v.navStatus === 'HOLDING' ||
+      v.navStatus === 'ANCHORED' ||
+      v.navStatus === 'ENTERING' ||
+      v.navStatus === 'BERTHING'
   );
-  const departuresList = simState.vessels.filter(
-    (v) => v.navStatus === 'CARGO_OPS' || v.navStatus === 'BERTHED' || v.navStatus === 'READY_DEPART' || v.navStatus === 'DEPARTING'
+  const departingShips = simState.vessels.filter(
+    (v) =>
+      v.navStatus === 'CARGO_OPS' ||
+      v.navStatus === 'BERTHED' ||
+      v.navStatus === 'READY_DEPART' ||
+      v.navStatus === 'DEPARTING'
+  );
+  const insideHarbourCount = simState.vessels.filter(
+    (v) =>
+      v.navStatus === 'ENTERING' ||
+      v.navStatus === 'BERTHING' ||
+      v.navStatus === 'BERTHED' ||
+      v.navStatus === 'CARGO_OPS' ||
+      v.navStatus === 'READY_DEPART' ||
+      v.navStatus === 'DEPARTING'
+  ).length;
+  const occupiedBerthsCount = simState.berths.filter((b) => b.status === 'OCCUPIED').length;
+  const availableBerthsCount = simState.berths.filter((b) => b.status === 'AVAILABLE').length;
+  const standbyTugsCount = simState.tugboats.filter((t) => t.status === 'STANDBY').length;
+  const activeEmergencies = simState.emergencies.filter((e) => e.active);
+  const routesAwaitingApproval = simState.vessels.filter(
+    (v) =>
+      v.navStatus !== 'DEPARTED' &&
+      v.route &&
+      (v.route.status === 'AWAITING_APPROVAL' || v.route.status === 'WARNING_REVIEW')
   );
 
-  // Training Checklist Progress
-  const trainingChecks = [
-    { label: 'Accept arrival for MV Ocean Star', done: simState.vessels.some((v) => v.arrivalAccepted) },
-    { label: 'Assign compatible Berth (CT-01 / CT-03)', done: simState.vessels.some((v) => v.id === 'v-ocean-star' && Boolean(v.assignedBerthId)) },
-    { label: 'Assign Harbour Pilot & Launch Pilot Boat', done: simState.vessels.some((v) => v.id === 'v-ocean-star' && Boolean(v.pilotId)) },
-    { label: 'Create, Validate & Lock Inbound Route', done: simState.vessels.some((v) => v.id === 'v-ocean-star' && v.route?.status === 'LOCKED') },
-    { label: 'Authorize Harbour Entry & Monitor 3D/Radar', done: simState.vessels.some((v) => v.id === 'v-ocean-star' && v.entryAuthorized) },
-    { label: 'Transmit a VHF Radio Order', done: simState.radioHistory.some((r) => r.direction === 'TX') },
+  const selectedVessel = simState.vessels.find((v) => v.id === simState.selectedShipId) ?? null;
+
+  const visibleNotifications = simState.notifications
+    .filter((n) => !dismissedNotifIds.has(n.id))
+    .slice(0, 3);
+
+  const tutorialChecklist = [
+    {
+      label: 'Review MV Ocean Star AI-locked blue route & click APPROVE ROUTE',
+      done: simState.vessels.some(
+        (v) =>
+          v.id === 'v-ocean-star' &&
+          (v.route?.status === 'APPROVED' || v.route?.status === 'CANCELLED')
+      ),
+    },
+    {
+      label: 'Assign Pilot & Tugboat for safe harbour transit',
+      done: simState.vessels.some((v) => v.id === 'v-ocean-star' && Boolean(v.pilotId)),
+    },
+    {
+      label: 'Click AUTHORIZE ENTRY to start vessel movement',
+      done: simState.vessels.some((v) => v.id === 'v-ocean-star' && v.entryAuthorized),
+    },
+    {
+      label: 'Approve MV Nordic Horizon outbound route & AUTHORIZE DEPARTURE',
+      done: simState.vessels.some((v) => v.id === 'v-nordic-horizon' && v.departureAuthorized),
+    },
   ];
+
+  const handleNavClick = (id: NavMenuSection) => {
+    if (id === 'SETTINGS') {
+      setActiveModal('SETTINGS');
+      return;
+    }
+    if (activeNav === id && drawerOpen) {
+      setDrawerOpen(false);
+    } else {
+      setActiveNav(id);
+      setDrawerOpen(true);
+    }
+  };
+
+  const drawerWidth =
+    activeNav === 'RADIO' || activeNav === 'TRAFFIC_LOG' ? 'w-[430px]' : 'w-[300px]';
 
   return (
     <div className="w-full h-full flex flex-col bg-[#060B16] text-slate-100 overflow-hidden select-none">
-      {/* ==================== TOP BAR ==================== */}
-      <header className="h-12 shrink-0 bg-[#0A1324] border-b border-slate-800 px-3 flex items-center justify-between gap-3 text-xs">
-        {/* Zone 1: Port & Shift Clock */}
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="font-display text-base font-bold tracking-wide text-white whitespace-nowrap">
+      {/* ==================== TOP STATUS BAR ==================== */}
+      <header className="h-12 shrink-0 bg-[#0A1324] border-b border-slate-800 px-3 flex items-center justify-between gap-2 text-xs overflow-x-auto">
+        {/* Left: Sim Time, Speed & Weather/Wind/Visibility */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="font-display text-sm font-bold tracking-wide text-white whitespace-nowrap">
             {simState.portName}
           </div>
-          <span className="text-slate-600">|</span>
-          <div className="font-mono-tabular flex items-center gap-2 text-sky-300 font-semibold">
-            <span>DAY {simState.dayNumber}</span>
+          <span className="text-slate-700">|</span>
+          <div className="font-mono-tabular flex items-center gap-1.5 text-sky-300 font-semibold whitespace-nowrap">
             <span>{formatSimTime(simState.simTimeSec)}</span>
-            <span className="text-slate-400 font-normal">
-              ({simState.shift} · {simState.timeOfDayHours >= 6 && simState.timeOfDayHours < 19 ? 'DAY' : 'NIGHT'})
+            <span className="text-[10px] text-slate-400 font-normal">
+              ({simState.timeOfDayHours >= 6 && simState.timeOfDayHours < 19 ? 'DAY' : 'NIGHT'})
             </span>
           </div>
 
-          {/* Sim Speed Controls */}
-          <div className="flex items-center bg-[#060D1B] border border-slate-800 rounded p-0.5">
+          <div className="flex items-center bg-[#050B16] border border-slate-800 rounded p-0.5">
             {([0, 1, 2, 4] as SimSpeed[]).map((spd) => (
               <button
                 key={spd}
                 type="button"
                 onClick={() => commitSim((s) => ({ ...s, simSpeed: spd }))}
-                title={spd === 0 ? 'Pause Simulation (Space)' : `Simulation Speed ${spd}X`}
-                className={`px-2 py-1 rounded text-[11px] font-mono-tabular font-semibold transition-colors ${
+                title={spd === 0 ? 'Pause (Space)' : `Speed ${spd}X`}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-semibold ${
                   simState.simSpeed === spd
                     ? spd === 0
                       ? 'bg-amber-500 text-slate-950'
@@ -1156,44 +759,40 @@ export default function App() {
               </button>
             ))}
           </div>
-        </div>
 
-        {/* Zone 2: Weather, Signals, Emergency & View Switcher */}
-        <div className="flex items-center gap-2 shrink-0">
+          {/* Weather, Wind & Visibility */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setShowWeatherPopover((w) => !w)}
-              title="Weather & Sea Conditions (F10)"
-              className="flex items-center gap-2 px-2.5 py-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded font-mono-tabular text-[11px]"
+              onClick={() => setShowWeatherMenu((w) => !w)}
+              className="flex items-center gap-2 px-2 py-1 bg-[#050B16] hover:bg-[#101E38] border border-slate-800 rounded font-mono-tabular text-[11px] whitespace-nowrap"
             >
               <CloudRain className="w-3.5 h-3.5 text-sky-400" />
               <span>{simState.weather.condition.replace(/_/g, ' ')}</span>
-              <span className="text-slate-500">·</span>
+              <span className="text-slate-600">·</span>
+              <Wind className="w-3 h-3 text-slate-400" />
               <span>{simState.weather.windSpeedKnots}kt</span>
-              <span className="text-slate-500">·</span>
+              <span className="text-slate-600">·</span>
               <span>VIS {simState.weather.visibilityNm}NM</span>
             </button>
-            {showWeatherPopover && (
-              <div className="absolute right-0 mt-1.5 w-72 bg-[#0B1528] border border-slate-700 rounded shadow-2xl p-3 z-40 space-y-2">
-                <div className="font-semibold text-white">Weather & Sea State Telemetry</div>
-                <div className="grid grid-cols-2 gap-1.5 font-mono-tabular text-[11px] bg-[#060D1B] p-2 rounded border border-slate-800">
-                  <div>Wind: {simState.weather.windSpeedKnots}kt @ {simState.weather.windDirDeg}°</div>
-                  <div>Vis: {simState.weather.visibilityNm} NM</div>
-                  <div>Tide: +{simState.weather.tideMeters}m ({simState.weather.tideTrend})</div>
-                  <div>Current: {simState.weather.currentSpeedKnots}kt · Sea {simState.weather.seaState}</div>
-                </div>
-                <div className="text-[11px] text-slate-400">Override Weather Condition:</div>
+            {showWeatherMenu && (
+              <div className="absolute left-0 mt-1.5 w-60 bg-[#0B1528] border border-slate-700 rounded shadow-2xl p-2.5 z-50 space-y-1.5">
+                <div className="text-[11px] font-semibold text-white">Change Weather Condition</div>
                 <div className="grid grid-cols-2 gap-1">
-                  {(['CLEAR', 'RAIN', 'HEAVY_RAIN', 'FOG', 'STRONG_WINDS', 'THUNDERSTORM'] as WeatherCondition[]).map((wc) => (
+                  {(
+                    ['CLEAR', 'CLOUDY', 'RAIN', 'HEAVY_RAIN', 'FOG', 'STORM', 'STRONG_WINDS'] as WeatherCondition[]
+                  ).map((wc) => (
                     <button
                       key={wc}
                       type="button"
-                      onClick={() => commitSim((s) => setWeatherCondition(s, wc))}
-                      className={`px-2 py-1 rounded text-[10px] font-medium border ${
+                      onClick={() => {
+                        commitSim((s) => setWeatherCondition(s, wc));
+                        setShowWeatherMenu(false);
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-medium ${
                         simState.weather.condition === wc
-                          ? 'bg-sky-600 border-sky-400 text-white'
-                          : 'bg-[#060D1B] border-slate-800 text-slate-300'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-[#050B16] hover:bg-[#142544] text-slate-300 border border-slate-800'
                       }`}
                     >
                       {wc.replace(/_/g, ' ')}
@@ -1203,764 +802,1079 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowSignalsPopover((s) => !s)}
-              title="Manage IALA Port Signals & Channel Access"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-[11px] font-medium"
-            >
-              <Signal className="w-3.5 h-3.5 text-emerald-400" />
-              <span>SIGNALS</span>
-            </button>
-            {showSignalsPopover && (
-              <div className="absolute right-0 mt-1.5 w-96 bg-[#0B1528] border border-slate-700 rounded shadow-2xl p-3 z-40 space-y-2.5">
-                <div className="font-semibold text-white">IALA Port Traffic Signals & Channels</div>
-                {simState.channels.map((ch) => (
-                  <div key={ch.id} className="p-2 bg-[#060D1B] border border-slate-800 rounded space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-200">{ch.name}</span>
-                      <span
-                        className={`font-mono-tabular text-[10px] font-bold ${
-                          ch.status === 'OPEN'
-                            ? 'text-emerald-400'
-                            : ch.status === 'RESTRICTED'
-                            ? 'text-amber-400'
-                            : 'text-red-400'
-                        }`}
-                      >
-                        {ch.status} · {ch.signalState.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => commitSim((s) => setChannelSignalAndStatus(s, ch.id, 'OPEN', 'PROCEED_CLEAR'))}
-                        className="py-1 px-1.5 bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 rounded text-[10px] text-emerald-200"
-                      >
-                        OPEN CHANNEL
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => commitSim((s) => setChannelSignalAndStatus(s, ch.id, 'RESTRICTED', 'ONE_WAY_RESTRICTION'))}
-                        className="py-1 px-1.5 bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 rounded text-[10px] text-amber-200"
-                      >
-                        RESTRICT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => commitSim((s) => setChannelSignalAndStatus(s, ch.id, 'CLOSED', 'PROHIBITED'))}
-                        className="py-1 px-1.5 bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 rounded text-[10px] text-red-200"
-                      >
-                        CLOSE CHANNEL
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
+        {/* Center: Live Harbour Metrics Strip */}
+        <div className="flex items-center gap-2 font-mono-tabular text-[10px] shrink-0">
           <button
             type="button"
-            onClick={() => setShowEmergencyBar((e) => !e)}
-            title="Toggle Emergency Command Bar"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-[11px] font-semibold ${
-              activeEmergencies.length > 0 || simState.generalAlarmActive
-                ? 'bg-red-600 border-red-400 text-white'
-                : 'bg-[#060D1B] hover:bg-[#101E38] border-slate-800 text-slate-300'
+            onClick={() => {
+              setActiveNav('INCOMING');
+              setDrawerOpen(true);
+            }}
+            className="px-2 py-1 bg-[#050B16] border border-slate-800 rounded text-slate-300 hover:border-sky-500/60"
+          >
+            IN: <strong className="text-sky-300">{incomingShips.length}</strong>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveNav('DEPARTING');
+              setDrawerOpen(true);
+            }}
+            className="px-2 py-1 bg-[#050B16] border border-slate-800 rounded text-slate-300 hover:border-sky-500/60"
+          >
+            DEP: <strong className="text-cyan-300">{departingShips.length}</strong>
+          </button>
+          <div className="px-2 py-1 bg-[#050B16] border border-slate-800 rounded text-slate-300">
+            HARBOUR: <strong className="text-white">{insideHarbourCount}</strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveNav('BERTHS');
+              setDrawerOpen(true);
+            }}
+            className="px-2 py-1 bg-[#050B16] border border-slate-800 rounded text-slate-300 hover:border-sky-500/60"
+          >
+            BERTHS OCC <strong className="text-red-300">{occupiedBerthsCount}</strong> / AVL{' '}
+            <strong className="text-emerald-300">{availableBerthsCount}</strong>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveNav('TUGBOATS');
+              setDrawerOpen(true);
+            }}
+            className="px-2 py-1 bg-[#050B16] border border-slate-800 rounded text-slate-300 hover:border-sky-500/60"
+          >
+            TUGS:{' '}
+            <strong className="text-amber-300">
+              {standbyTugsCount}/{simState.tugboats.length}
+            </strong>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveNav('EMERGENCIES');
+              setDrawerOpen(true);
+            }}
+            className={`px-2 py-1 border rounded ${
+              activeEmergencies.length > 0 || simState.cpaAlerts.length > 0
+                ? 'bg-red-950/60 border-red-500 text-red-200 font-bold'
+                : 'bg-[#050B16] border-slate-800 text-slate-300'
             }`}
           >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>EMERGENCIES ({activeEmergencies.length})</span>
+            EMG: <strong>{activeEmergencies.length}</strong>
           </button>
+        </div>
 
-          {/* View Switcher */}
-          <div className="flex items-center bg-[#060D1B] border border-slate-700 rounded p-0.5">
+        {/* Right: View Mode Switcher & System Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex bg-[#050B16] border border-slate-800 rounded p-0.5">
             {(
               [
-                ['RADAR', 'RADAR VIEW'],
-                ['3D', '3D HARBOUR VIEW'],
-                ['SPLIT', 'SPLIT VIEW'],
+                ['3D', '3D Harbour'],
+                ['RADAR', '2D Radar'],
+                ['SPLIT', 'Split View'],
               ] as Array<[ViewMode, string]>
-            ).map(([m, label]) => (
+            ).map(([vm, label]) => (
               <button
-                key={m}
+                key={vm}
                 type="button"
-                onClick={() => setViewMode(m)}
-                className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  viewMode === m ? 'bg-sky-600 text-white' : 'text-slate-300 hover:text-white'
+                onClick={() => setViewMode(vm)}
+                className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap ${
+                  viewMode === vm ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-        </div>
 
-        {/* Zone 3: Operational Tools & System Modals */}
-        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setActiveModal('TRAFFIC')}
-            title="Traffic Management Dashboard"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
+            onClick={() => setCctvActive((c) => !c)}
+            title="Toggle Port CCTV Surveillance"
+            className={`p-1.5 border rounded ${
+              cctvActive
+                ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200'
+                : 'bg-[#050B16] hover:bg-[#101E38] border-slate-800 text-slate-300'
+            }`}
           >
-            <LayoutDashboard className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('LOGBOOK')}
-            title="Operational Logbook"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
-          >
-            <BookOpen className="w-4 h-4" />
+            <Video className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setActiveModal('SAVELOAD')}
             title="Save / Load Watch"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
+            className="p-1.5 bg-[#050B16] hover:bg-[#101E38] border border-slate-800 rounded text-slate-300"
           >
-            <Save className="w-4 h-4" />
+            <Save className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setActiveModal('REPORT')}
-            title="Shift Performance Report"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
+            title="Officer Performance Report"
+            className="p-1.5 bg-[#050B16] hover:bg-[#101E38] border border-slate-800 rounded text-amber-300"
           >
-            <FileText className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModal('SETTINGS')}
-            title="Simulator Settings"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
-          >
-            <SettingsIcon className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-              else document.exitFullscreen().catch(() => {});
-            }}
-            title="Toggle Fullscreen (F11)"
-            className="p-1.5 bg-[#060D1B] hover:bg-[#101E38] border border-slate-800 rounded text-slate-200"
-          >
-            <Maximize className="w-4 h-4" />
+            <Compass className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setInMenu(true)}
-            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded text-[11px] font-semibold text-slate-200"
+            className="px-2 py-1 bg-[#12203A] hover:bg-[#1A2D50] border border-slate-700 rounded text-[11px] font-medium text-slate-200 whitespace-nowrap"
           >
-            MENU
+            Menu
           </button>
         </div>
       </header>
 
-      {/* Emergency Command Drawer (if active or toggled) */}
-      {showEmergencyBar && (
-        <div className="shrink-0 bg-red-950/75 border-b border-red-500/50 px-4 py-2 flex items-center justify-between gap-4 text-xs">
-          <div className="flex items-center gap-3">
-            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="font-bold text-red-200">
-              {activeEmergencies.length > 0 ? activeEmergencies[0].title : 'EMERGENCY RESPONSE STANDBY'}
-            </span>
-            {activeEmergencies.length > 0 && (
-              <span className="text-red-300 text-[11px]">{activeEmergencies[0].description}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleEmergencyAction('GENERAL_ALARM')}
-              className={`px-2.5 py-1 rounded font-semibold text-[11px] ${
-                simState.generalAlarmActive ? 'bg-red-600 text-white' : 'bg-red-900/60 border border-red-500/50 text-red-100'
-              }`}
-            >
-              GENERAL ALARM
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEmergencyAction(simState.allTrafficStopped ? 'RESUME_ALL' : 'STOP_ALL')}
-              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-semibold text-[11px]"
-            >
-              {simState.allTrafficStopped ? 'REOPEN TRAFFIC' : 'STOP HARBOUR TRAFFIC'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEmergencyAction('DISPATCH_RESCUE')}
-              className="px-2.5 py-1 bg-orange-600 hover:bg-orange-500 text-white rounded font-semibold text-[11px]"
-            >
-              DISPATCH RESCUE BOAT
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEmergencyAction('DISPATCH_FIRE')}
-              className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-semibold text-[11px]"
-            >
-              DISPATCH FIRE BOAT
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEmergencyAction('NOTIFY_SERVICES')}
-              className="px-2.5 py-1 bg-[#14233F] hover:bg-[#1E335C] border border-slate-600 text-white rounded font-semibold text-[11px]"
-            >
-              NOTIFY SERVICES
-            </button>
-          </div>
-        </div>
-      )}
+      {/* ==================== MAIN WORKSPACE ==================== */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* 12-Item Left Navigation Rail */}
+        <nav className="w-[178px] shrink-0 bg-[#081020] border-r border-slate-800 flex flex-col py-2 px-1.5 gap-0.5 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeNav === item.id && drawerOpen && item.id !== 'SETTINGS';
+            const badgeCount =
+              item.id === 'ROUTE_APPROVAL'
+                ? routesAwaitingApproval.length
+                : item.id === 'INCOMING'
+                ? incomingShips.length
+                : item.id === 'DEPARTING'
+                ? departingShips.length
+                : item.id === 'EMERGENCIES'
+                ? activeEmergencies.length
+                : 0;
 
-      {/* ==================== MAIN WORKSPACE (LEFT + CENTER + RIGHT) ==================== */}
-      <div className="flex-1 min-h-0 flex">
-        {/* LEFT DOCK: Operational Queues */}
-        <aside className="w-[295px] shrink-0 bg-[#091224] border-r border-slate-800 flex flex-col text-xs overflow-hidden">
-          <div className="grid grid-cols-5 border-b border-slate-800 bg-[#070E1D] text-[10px]">
-            {(
-              [
-                ['ARRIVALS', `Arr (${arrivalsList.length})`],
-                ['DEPARTURES', `Dep (${departuresList.length})`],
-                ['PILOTS', 'Pilots'],
-                ['TUGS', 'Tugs'],
-                ['BERTHS', 'Berths'],
-              ] as Array<[LeftDockTab, string]>
-            ).map(([t, label]) => (
+            return (
               <button
-                key={t}
+                key={item.id}
                 type="button"
-                onClick={() => setLeftTab(t)}
-                className={`py-2 font-semibold border-b-2 transition-colors ${
-                  leftTab === t
-                    ? 'border-sky-400 text-sky-300 bg-[#0E1B33]'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                onClick={() => handleNavClick(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded text-left text-xs font-medium transition-colors ${
+                  isActive
+                    ? 'bg-sky-600/20 border border-sky-500/60 text-white'
+                    : 'border border-transparent text-slate-300 hover:bg-[#0E1A32] hover:text-white'
                 }`}
               >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-            {leftTab === 'ARRIVALS' &&
-              arrivalsList.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => {
-                    handleSelectShip(v.id);
-                    setInspectorTab('ARRIVAL');
-                  }}
-                  className={`w-full text-left p-2.5 rounded border transition-colors ${
-                    v.id === simState.selectedShipId
-                      ? 'bg-[#122645] border-sky-400'
-                      : 'bg-[#060D1B] border-slate-800 hover:border-slate-600'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">{v.name}</span>
-                    <span className="font-mono-tabular text-[10px] text-amber-300">{v.navStatus}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
-                    {v.type.replace(/_/g, ' ')} · {v.length}m · {v.draft}m · {v.speed.toFixed(1)}kt
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
-                    <span>Berth: {v.assignedBerthId ?? 'Unassigned'}</span>
-                    <span>Route: {v.route?.status ?? 'NONE'}</span>
-                  </div>
-                </button>
-              ))}
-
-            {leftTab === 'DEPARTURES' &&
-              departuresList.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => {
-                    handleSelectShip(v.id);
-                    setInspectorTab('DEPARTURE');
-                  }}
-                  className={`w-full text-left p-2.5 rounded border transition-colors ${
-                    v.id === simState.selectedShipId
-                      ? 'bg-[#122645] border-sky-400'
-                      : 'bg-[#060D1B] border-slate-800 hover:border-slate-600'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">{v.name}</span>
-                    <span className="font-mono-tabular text-[10px] text-sky-300">{v.navStatus}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
-                    Berth {v.assignedBerthId ?? '--'} · Cargo {Math.round(v.cargoProgress)}%
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-1">
-                    {v.departureRequested ? 'Departure Requested' : 'Cargo Ops Active'}
-                  </div>
-                </button>
-              ))}
-
-            {leftTab === 'PILOTS' && (
-              <div className="space-y-2">
-                {simState.pilots.map((p) => {
-                  const ship = simState.vessels.find((v) => v.id === p.assignedVesselId);
-                  return (
-                    <div key={p.id} className="p-2.5 bg-[#060D1B] border border-slate-800 rounded space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">{p.name}</span>
-                        <span className="font-mono-tabular text-[10px] text-sky-300">{p.status}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-400">{p.licenseGrade} · {p.locationLabel}</div>
-                      {ship && <div className="text-[11px] text-emerald-300">Vessel: {ship.name}</div>}
-                      <div className="flex gap-1 pt-1">
-                        {p.status === 'AVAILABLE' && selectedVessel && (
-                          <button
-                            type="button"
-                            onClick={() => handleAssignPilot(selectedVessel.id, p.id)}
-                            className="flex-1 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[10px] font-semibold"
-                          >
-                            DISPATCH TO {selectedVessel.callSign}
-                          </button>
-                        )}
-                        {p.status === 'DISPATCHED' && (
-                          <button
-                            type="button"
-                            onClick={() => handleConfirmBoarding(p.id)}
-                            className="flex-1 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-semibold"
-                          >
-                            CONFIRM BOARDING
-                          </button>
-                        )}
-                        {p.status === 'ONBOARD' && (
-                          <button
-                            type="button"
-                            onClick={() => handleReleasePilot(p.id)}
-                            className="flex-1 py-1 bg-slate-700 hover:bg-slate-600 text-white rounded text-[10px] font-semibold"
-                          >
-                            DISEMBARK / RELEASE
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {leftTab === 'TUGS' && (
-              <div className="space-y-2">
-                {simState.tugboats.map((t) => {
-                  const ship = simState.vessels.find((v) => v.id === t.assignedVesselId);
-                  return (
-                    <div key={t.id} className="p-2.5 bg-[#060D1B] border border-slate-800 rounded space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">{t.name}</span>
-                        <span className="font-mono-tabular text-[10px] text-amber-300">{t.status}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono-tabular">
-                        {t.bollardPullTons}t BP · Op: {t.operation}
-                      </div>
-                      {ship && <div className="text-[11px] text-sky-300">Assisting: {ship.name}</div>}
-                      <div className="flex gap-1 pt-1">
-                        {t.status === 'STANDBY' && selectedVessel && (
-                          <button
-                            type="button"
-                            onClick={() => handleAssignTug(selectedVessel.id, t.id)}
-                            className="flex-1 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] font-semibold"
-                          >
-                            DISPATCH TO {selectedVessel.callSign}
-                          </button>
-                        )}
-                        {t.status === 'DISPATCHED' && (
-                          <button
-                            type="button"
-                            onClick={() => handleTugAction(t.id, 'ASSIST')}
-                            className="flex-1 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-semibold"
-                          >
-                            START ASSIST
-                          </button>
-                        )}
-                        {t.status === 'ASSISTING' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleTugAction(t.id, 'STOP')}
-                              className="flex-1 py-1 bg-slate-700 text-white rounded text-[10px] font-semibold"
-                            >
-                              STOP ASSIST
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleTugAction(t.id, 'RELEASE')}
-                              className="flex-1 py-1 bg-red-600/30 border border-red-500/40 text-red-200 rounded text-[10px] font-semibold"
-                            >
-                              RELEASE
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {leftTab === 'BERTHS' && (
-              <div className="space-y-1.5">
-                {simState.berths.map((b) => {
-                  const occ = simState.vessels.find((v) => v.id === b.currentVesselId);
-                  return (
-                    <div key={b.id} className="p-2 bg-[#060D1B] border border-slate-800 rounded space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono-tabular font-bold text-white">{b.code}</span>
-                        <span
-                          className={`font-mono-tabular text-[10px] font-semibold ${
-                            b.status === 'AVAILABLE'
-                              ? 'text-emerald-400'
-                              : b.status === 'OCCUPIED'
-                              ? 'text-sky-400'
-                              : b.status === 'RESERVED'
-                              ? 'text-amber-300'
-                              : 'text-red-400'
-                          }`}
-                        >
-                          {b.status}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        {b.terminalType} · Max {b.maxLength}m / {b.maxDraft}m
-                      </div>
-                      {occ && <div className="text-[11px] text-sky-300">Vessel: {occ.name}</div>}
-                      {b.status === 'AVAILABLE' && selectedVessel && (
-                        <button
-                          type="button"
-                          onClick={() => handleAssignBerth(selectedVessel.id, b.id)}
-                          className="w-full py-1 bg-[#142646] hover:bg-[#1B3460] border border-slate-700 rounded text-[10px] text-sky-200 font-semibold"
-                        >
-                          ALLOCATE TO {selectedVessel.callSign}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* CENTER STAGE: Synchronized 2D Radar + 3D Harbour + CCTV */}
-        <main className="flex-1 min-w-0 relative flex">
-          {/* 2D Radar Pane */}
-          <div
-            className={`relative h-full ${
-              viewMode === 'RADAR' ? 'w-full' : viewMode === 'SPLIT' ? 'w-1/2 border-r border-slate-800' : 'hidden'
-            }`}
-          >
-            <RadarCanvas
-              simRef={simRef}
-              selectedShipId={simState.selectedShipId}
-              onSelectShip={handleSelectShip}
-              routeEditMode={routeEditMode}
-              onAddWaypoint={handleAddWaypoint}
-              onMoveWaypoint={handleMoveWaypoint}
-              onDeleteWaypoint={handleDeleteWaypoint}
-            />
-
-            {/* Training Guided Checklist Overlay */}
-            {simState.mode === 'TRAINING' && settings.gameplay.tutorialAssistance && (
-              <div className="absolute bottom-3 right-3 w-72 bg-[#091224]/95 border border-sky-500/50 rounded p-3 text-xs shadow-xl">
-                <div className="font-semibold text-sky-300 mb-1.5">VTS Officer Training Checklist</div>
-                <div className="space-y-1">
-                  {trainingChecks.map((step, i) => (
-                    <div key={i} className="flex items-center gap-2 text-[11px]">
-                      <CheckCircle2
-                        className={`w-3.5 h-3.5 shrink-0 ${step.done ? 'text-emerald-400' : 'text-slate-600'}`}
-                      />
-                      <span className={step.done ? 'text-slate-400 line-through' : 'text-slate-100'}>
-                        {step.label}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3D Harbour & CCTV Pane (Always mounted for instant switch + Live CCTV feed!) */}
-          <div
-            className={`relative h-full ${
-              viewMode === '3D'
-                ? 'w-full'
-                : viewMode === 'SPLIT'
-                ? 'w-1/2'
-                : 'absolute bottom-3 right-3 w-64 h-40 z-20 border border-slate-700 rounded overflow-hidden shadow-2xl'
-            }`}
-          >
-            <Harbour3D
-              simRef={simRef}
-              selectedShipId={simState.selectedShipId}
-              onSelectShip={handleSelectShip}
-              cameraPreset={cameraPreset}
-              cctvActive={cctvActive || viewMode === 'RADAR'}
-              cctvStation={cctvStation}
-              cctvNightVision={cctvNightVision}
-              cctvPtz={cctvPtz}
-              cctvFollowShip={cctvFollowShip}
-              cctvPreviewCanvasRef={cctvPreviewCanvasRef}
-              settings={settings}
-            />
-
-            {/* 3D Camera & CCTV Overlay Controls */}
-            {viewMode === 'RADAR' ? (
-              <div
-                onClick={() => {
-                  setViewMode('SPLIT');
-                  setCctvActive(true);
-                }}
-                title="Click to Expand Live 3D Harbour CCTV Monitor"
-                className="absolute inset-x-0 top-0 px-2 py-1 bg-black/65 flex items-center justify-between text-[10px] font-mono-tabular cursor-pointer hover:bg-black/80"
-              >
-                <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                  <Video className="w-3 h-3" /> LIVE CCTV · {cctvStation.replace(/_/g, ' ')}
+                <span className="flex items-center gap-2 truncate">
+                  <span className={isActive ? 'text-sky-400' : 'text-slate-400'}>{item.icon}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
-                <span className="text-sky-300">EXPAND</span>
-              </div>
-            ) : (
-              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
-                {/* Camera Presets */}
-                <div className="flex flex-wrap items-center gap-1 pointer-events-auto">
-                  <button
-                    type="button"
-                    onClick={() => setCctvActive((c) => !c)}
-                    className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-[11px] font-semibold border ${
-                      cctvActive
-                        ? 'bg-emerald-600 border-emerald-400 text-white'
-                        : 'bg-[#091224]/90 border-slate-700 text-slate-200 hover:bg-[#132444]'
+                {badgeCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono-tabular text-[10px] font-bold shrink-0 ${
+                      item.id === 'EMERGENCIES'
+                        ? 'bg-red-500/25 text-red-300'
+                        : item.id === 'ROUTE_APPROVAL'
+                        ? 'bg-blue-500/25 text-blue-300'
+                        : 'bg-slate-800 text-slate-300'
                     }`}
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>{cctvActive ? 'CCTV ACTIVE' : 'CCTV SYSTEM'}</span>
-                  </button>
+                    {badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-                  {!cctvActive &&
-                    (
-                      [
-                        ['OVERVIEW', 'Overview'],
-                        ['TOWER', 'Tower'],
-                        ['SHIP_FOLLOW', 'Follow Ship'],
-                        ['CONTAINER_TERMINAL', 'Container'],
-                        ['TANKER_TERMINAL', 'Tanker/LNG'],
-                        ['BERTH_CLOSEUP', 'Berths'],
-                        ['FREE', 'Free Orbit'],
-                      ] as Array<[CameraPreset, string]>
-                    ).map(([preset, label]) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setCameraPreset(preset)}
-                        className={`px-2 py-1.5 rounded text-[11px] font-medium border ${
-                          cameraPreset === preset
-                            ? 'bg-sky-600 border-sky-400 text-white'
-                            : 'bg-[#091224]/90 border-slate-700/80 text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+        {/* Contextual Operational Drawer (Collapsible so viewport stays dominant) */}
+        {drawerOpen && (
+          <aside className={`${drawerWidth} shrink-0 bg-[#091224] border-r border-slate-800 flex flex-col overflow-hidden`}>
+            <div className="px-3 py-2 border-b border-slate-800 bg-[#0C1830] flex items-center justify-between">
+              <span className="text-xs font-bold tracking-wide text-white uppercase">
+                {NAV_ITEMS.find((n) => n.id === activeNav)?.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                title="Collapse Panel"
+                className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 text-xs space-y-2.5">
+              {/* 1. HARBOUR OVERVIEW */}
+              {activeNav === 'OVERVIEW' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 font-mono-tabular">
+                    <div className="p-2.5 bg-[#060D1B] border border-slate-800 rounded">
+                      <div className="text-[10px] text-slate-400">Pending Routes</div>
+                      <div className="text-lg font-bold text-blue-400">{routesAwaitingApproval.length}</div>
+                    </div>
+                    <div className="p-2.5 bg-[#060D1B] border border-slate-800 rounded">
+                      <div className="text-[10px] text-slate-400">Career Score</div>
+                      <div className="text-lg font-bold text-amber-300">{simState.career.score}</div>
+                    </div>
+                    <div className="p-2.5 bg-[#060D1B] border border-slate-800 rounded">
+                      <div className="text-[10px] text-slate-400">Arrivals Done</div>
+                      <div className="text-lg font-bold text-emerald-400">{simState.career.arrivalsCompleted}</div>
+                    </div>
+                    <div className="p-2.5 bg-[#060D1B] border border-slate-800 rounded">
+                      <div className="text-[10px] text-slate-400">Departures Done</div>
+                      <div className="text-lg font-bold text-sky-400">{simState.career.departuresCompleted}</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-slate-300">Active Vessel Traffic</div>
+                    {simState.vessels
+                      .filter((v) => v.navStatus !== 'DEPARTED')
+                      .map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => handleSelectShip(v.id)}
+                          className={`w-full text-left p-2 rounded border transition-colors ${
+                            simState.selectedShipId === v.id
+                              ? 'bg-[#122645] border-sky-400'
+                              : 'bg-[#060D1B] border-slate-800 hover:border-slate-600'
+                          }`}
+                        >
+                          <div className="flex justify-between font-semibold text-white">
+                            <span>{v.name}</span>
+                            <span className="font-mono-tabular text-sky-300">{v.speed.toFixed(1)}kt</span>
+                          </div>
+                          <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                            <span>{v.navStatus.replace(/_/g, ' ')}</span>
+                            <span>{v.assignedBerthId ?? 'Pending Berth'}</span>
+                          </div>
+                        </button>
+                      ))}
+                  </div>
                 </div>
+              )}
 
-                {/* CCTV PTZ Controls when CCTV Active */}
-                {cctvActive && (
-                  <div className="flex items-center gap-1.5 bg-[#091224]/95 border border-slate-700 rounded p-1.5 pointer-events-auto text-[11px]">
-                    <select
-                      value={cctvStation}
-                      onChange={(e) => setCctvStation(e.target.value as CctvStationId)}
-                      className="bg-[#060D1B] border border-slate-700 rounded px-2 py-1 text-slate-100"
+              {/* 2. INCOMING SHIPS */}
+              {activeNav === 'INCOMING' && (
+                <div className="space-y-2">
+                  {incomingShips.length === 0 && (
+                    <div className="text-slate-500 text-center py-6">No incoming ships at present.</div>
+                  )}
+                  {incomingShips.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => handleSelectShip(v.id)}
+                      className={`w-full text-left p-2.5 rounded border space-y-1 ${
+                        simState.selectedShipId === v.id
+                          ? 'bg-[#122645] border-sky-400'
+                          : 'bg-[#060D1B] border-slate-800 hover:border-slate-600'
+                      }`}
                     >
-                      {CCTV_STATIONS.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.label}
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-white">{v.name}</span>
+                        <span className="font-mono-tabular text-[10px] text-sky-300">
+                          {v.route?.status.replace(/_/g, ' ') ?? 'ROUTING'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 flex justify-between">
+                        <span>{v.type.replace(/_/g, ' ')}</span>
+                        <span>Berth {v.assignedBerthId ?? 'TBD'}</span>
+                      </div>
+                      <div className="text-[10px] font-mono-tabular text-slate-400 flex justify-between">
+                        <span>SOG {v.speed.toFixed(1)} kt</span>
+                        <span>{v.entryAuthorized ? 'ENTRY AUTHORIZED' : 'AWAITING CLEARANCE'}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* 3. DEPARTING SHIPS */}
+              {activeNav === 'DEPARTING' && (
+                <div className="space-y-2">
+                  {departingShips.length === 0 && (
+                    <div className="text-slate-500 text-center py-6">No vessels berthed or departing.</div>
+                  )}
+                  {departingShips.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => handleSelectShip(v.id)}
+                      className={`w-full text-left p-2.5 rounded border space-y-1 ${
+                        simState.selectedShipId === v.id
+                          ? 'bg-[#122645] border-sky-400'
+                          : 'bg-[#060D1B] border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-white">{v.name}</span>
+                        <span className="font-mono-tabular text-[10px] text-cyan-300">
+                          {Math.round(v.cargoProgress)}% CARGO
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 flex justify-between">
+                        <span>Berth {v.assignedBerthId ?? '--'}</span>
+                        <span>{v.navStatus.replace(/_/g, ' ')}</span>
+                      </div>
+                      {v.route?.direction === 'OUTBOUND' && (
+                        <div className="text-[10px] font-mono-tabular text-blue-300">
+                          Exit Route: {v.route.status.replace(/_/g, ' ')}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* 4. ROUTE APPROVAL */}
+              {activeNav === 'ROUTE_APPROVAL' && (
+                <div className="space-y-2.5">
+                  <div className="text-[11px] text-slate-400">
+                    AI automatically generates and locks safe routes. Review and approve or reject below:
+                  </div>
+                  {routesAwaitingApproval.length === 0 && (
+                    <div className="p-4 text-center bg-[#060D1B] border border-slate-800 rounded text-slate-400">
+                      All active AI routes reviewed.
+                    </div>
+                  )}
+                  {routesAwaitingApproval.map((v) => {
+                    const rt = v.route!;
+                    const colorHex = getRouteColorHex(rt.status);
+                    return (
+                      <div
+                        key={v.id}
+                        className="p-2.5 bg-[#060D1B] border border-slate-700/80 rounded space-y-2"
+                        style={{ borderLeftWidth: 4, borderLeftColor: colorHex }}
+                      >
+                        <div className="flex items-start justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectShip(v.id)}
+                            className="text-left font-bold text-white hover:text-sky-300"
+                          >
+                            {v.name}
+                          </button>
+                          <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
+                            {rt.direction}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          To: <span className="text-white">{rt.destinationLabel}</span>
+                        </div>
+                        <div className="text-[10px] font-mono-tabular text-slate-400 flex justify-between">
+                          <span>{rt.channelId} · LOCKED</span>
+                          <span>
+                            {rt.totalDistanceNm} NM · ~{rt.estimatedMinutes}m
+                          </span>
+                        </div>
+                        {rt.safetyWarnings.length > 0 && (
+                          <div className="text-[10px] text-yellow-300 bg-yellow-950/30 border border-yellow-600/30 rounded px-2 py-1">
+                            {rt.safetyWarnings[0]}
+                          </div>
+                        )}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={rt.conflicts.length > 0}
+                            onClick={() => {
+                              handleSelectShip(v.id);
+                              handleApproveRoute(v.id);
+                            }}
+                            className="py-1.5 px-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded font-semibold text-[11px] flex items-center justify-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>APPROVE ROUTE</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSelectShip(v.id);
+                              handleRejectRoute(v.id);
+                            }}
+                            className="py-1.5 px-2 bg-red-600/25 hover:bg-red-600/40 border border-red-500/60 text-red-200 rounded font-semibold text-[11px] flex items-center justify-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>REJECT ROUTE</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 5. BERTH MANAGEMENT */}
+              {activeNav === 'BERTHS' && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2 text-[10px] font-mono-tabular pb-1 border-b border-slate-800">
+                    <span className="text-emerald-400">● GREEN: Available</span>
+                    <span className="text-red-400">● RED: Occupied</span>
+                    <span className="text-yellow-300">● YELLOW: Reserved</span>
+                    <span className="text-slate-400">● GREY: Maint</span>
+                  </div>
+                  {simState.berths.map((b) => {
+                    const ship = b.currentVesselId
+                      ? simState.vessels.find((v) => v.id === b.currentVesselId)
+                      : null;
+                    const hex = getBerthColorHex(b.status);
+                    return (
+                      <div
+                        key={b.id}
+                        className="p-2 bg-[#060D1B] border border-slate-800 rounded space-y-1"
+                        style={{ borderLeftWidth: 4, borderLeftColor: hex }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">{b.code}</span>
+                          <span
+                            className="font-mono-tabular text-[10px] font-bold"
+                            style={{ color: hex }}
+                          >
+                            {b.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">{b.terminalName}</div>
+                        <div className="flex justify-between text-[10px] font-mono-tabular text-slate-400">
+                          <span>Max {b.maxLength}m × {b.maxWidth}m · {b.maxDraft}m</span>
+                          <span>{ship ? ship.name : b.expectedAvailableTime}</span>
+                        </div>
+                        {b.status !== 'OCCUPIED' && (
+                          <button
+                            type="button"
+                            onClick={() => commitSim((s) => toggleBerthMaintenance(s, b.id))}
+                            className="w-full py-1 px-2 bg-[#0E1A30] hover:bg-[#17294A] border border-slate-700 rounded text-[10px] text-slate-300"
+                          >
+                            {b.status === 'MAINTENANCE' ? 'END MAINTENANCE' : 'SET MAINTENANCE'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 6. SIGNAL CONTROL */}
+              {activeNav === 'SIGNALS' && (
+                <div className="space-y-2.5">
+                  {simState.channels.map((ch) => {
+                    const isOpen = ch.status === 'OPEN';
+                    const isRestricted = ch.status === 'RESTRICTED';
+                    return (
+                      <div
+                        key={ch.id}
+                        className="p-2.5 bg-[#060D1B] border border-slate-800 rounded space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-white">{ch.name}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-bold ${
+                              isOpen
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : isRestricted
+                                ? 'bg-yellow-500/20 text-yellow-200'
+                                : 'bg-red-500/20 text-red-300'
+                            }`}
+                          >
+                            {isOpen
+                              ? 'GREEN: CHANNEL OPEN'
+                              : isRestricted
+                              ? 'YELLOW: RESTRICTED'
+                              : 'RED: CHANNEL CLOSED'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitSim((s) =>
+                                setChannelSignalAndStatus(s, ch.id, 'OPEN', 'PROCEED_CLEAR')
+                              )
+                            }
+                            className="py-1.5 px-2 bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 rounded font-semibold"
+                          >
+                            {ch.direction === 'OUTBOUND'
+                              ? 'OPEN EXIT CHANNEL'
+                              : ch.direction === 'INBOUND'
+                              ? 'OPEN ENTRY CHANNEL'
+                              : 'CLEAR CHANNEL'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              commitSim((s) =>
+                                setChannelSignalAndStatus(s, ch.id, 'CLOSED', 'PROHIBITED')
+                              );
+                            }}
+                            className="py-1.5 px-2 bg-red-600/25 hover:bg-red-600/40 border border-red-500/50 text-red-200 rounded font-semibold"
+                          >
+                            {ch.direction === 'OUTBOUND'
+                              ? 'CLOSE EXIT CHANNEL'
+                              : ch.direction === 'INBOUND'
+                              ? 'CLOSE ENTRY CHANNEL'
+                              : 'CLOSE CHANNEL'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitSim((s) =>
+                                setChannelSignalAndStatus(
+                                  s,
+                                  ch.id,
+                                  'RESTRICTED',
+                                  'ONE_WAY_RESTRICTION'
+                                )
+                              )
+                            }
+                            className="col-span-2 py-1.5 px-2 bg-yellow-600/20 hover:bg-yellow-600/35 border border-yellow-500/50 text-yellow-200 rounded font-semibold"
+                          >
+                            RESTRICT CHANNEL (REDUCED SPEED / ONE-WAY)
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 7. TUGBOAT MANAGEMENT */}
+              {activeNav === 'TUGBOATS' && (
+                <div className="space-y-2">
+                  {simState.tugboats.map((tug) => {
+                    const ship = tug.assignedVesselId
+                      ? simState.vessels.find((v) => v.id === tug.assignedVesselId)
+                      : null;
+                    return (
+                      <div
+                        key={tug.id}
+                        className="p-2.5 bg-[#060D1B] border border-slate-800 rounded space-y-1.5"
+                      >
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-white">{tug.name}</span>
+                          <span className="font-mono-tabular text-[10px] text-amber-300">
+                            {tug.bollardPullTons}t BP · {tug.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {ship ? `Assisting ${ship.name} (${tug.operation})` : 'At Tugboat Station'}
+                        </div>
+                        {tug.status === 'STANDBY' && selectedVessel && (
+                          <button
+                            type="button"
+                            onClick={() => handleAssignTug(selectedVessel.id, tug.id)}
+                            className="w-full py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded font-semibold text-[11px]"
+                          >
+                            ASSIGN TO {selectedVessel.name.toUpperCase()}
+                          </button>
+                        )}
+                        {tug.status !== 'STANDBY' && tug.status !== 'RETURNING' && (
+                          <button
+                            type="button"
+                            onClick={() => commitSim((s) => releaseTugboat(s, tug.id))}
+                            className="w-full py-1.5 bg-[#14233F] hover:bg-[#1C3057] border border-slate-700 text-slate-200 rounded font-semibold text-[11px]"
+                          >
+                            RELEASE TUGBOAT
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 8. PILOT MANAGEMENT */}
+              {activeNav === 'PILOTS' && (
+                <div className="space-y-2">
+                  {simState.pilots.map((pil) => {
+                    const ship = pil.assignedVesselId
+                      ? simState.vessels.find((v) => v.id === pil.assignedVesselId)
+                      : null;
+                    return (
+                      <div
+                        key={pil.id}
+                        className="p-2.5 bg-[#060D1B] border border-slate-800 rounded space-y-1.5"
+                      >
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-white">{pil.name}</span>
+                          <span className="font-mono-tabular text-[10px] text-sky-300">
+                            {pil.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">{pil.licenseGrade}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {ship ? `Vessel: ${ship.name} (${pil.pilotBoatId})` : pil.locationLabel}
+                        </div>
+                        {pil.status === 'AVAILABLE' && selectedVessel && (
+                          <button
+                            type="button"
+                            onClick={() => handleAssignPilot(selectedVessel.id, pil.id)}
+                            className="w-full py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded font-semibold text-[11px]"
+                          >
+                            ASSIGN TO {selectedVessel.name.toUpperCase()}
+                          </button>
+                        )}
+                        {pil.status !== 'AVAILABLE' && (
+                          <button
+                            type="button"
+                            onClick={() => commitSim((s) => releasePilotFromDuty(s, pil.id))}
+                            className="w-full py-1.5 bg-[#14233F] hover:bg-[#1C3057] border border-slate-700 text-slate-200 rounded font-semibold text-[11px]"
+                          >
+                            RELEASE PILOT
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 9. AUTOMATIC AI RADIO */}
+              {activeNav === 'RADIO' && (
+                <AutomaticRadioPanel
+                  radioHistory={simState.radioHistory}
+                  settings={settings}
+                  onUpdateSettings={(next) => {
+                    setSettings(next);
+                    saveSettings(next);
+                    maritimeAudio.updateSettings(next.audio, next.radio);
+                  }}
+                  activeSubtitle={activeSubtitle}
+                />
+              )}
+
+              {/* 10. EMERGENCY MANAGEMENT */}
+              {activeNav === 'EMERGENCIES' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleEmergencyAction('GENERAL_ALARM')}
+                      className={`py-2 px-3 rounded font-bold border ${
+                        simState.generalAlarmActive
+                          ? 'bg-red-600 border-red-400 text-white'
+                          : 'bg-red-950/50 hover:bg-red-900/60 border-red-600/60 text-red-200'
+                      }`}
+                    >
+                      {simState.generalAlarmActive ? 'SILENCE GENERAL ALARM' : 'SOUND GENERAL PORT ALARM'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleEmergencyAction(simState.allTrafficStopped ? 'RESUME_ALL' : 'STOP_ALL')
+                      }
+                      className={`py-2 px-3 rounded font-bold border ${
+                        simState.allTrafficStopped
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-amber-600/25 hover:bg-amber-600/40 border-amber-500 text-amber-200'
+                      }`}
+                    >
+                      {simState.allTrafficStopped
+                        ? 'RESUME HARBOUR TRAFFIC'
+                        : 'STOP ALL HARBOUR TRAFFIC'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeEmergencies.length === 0}
+                      onClick={() => handleEmergencyAction('DISPATCH_RESCUE')}
+                      className="py-2 px-3 bg-[#122645] hover:bg-[#193560] disabled:opacity-40 border border-slate-700 rounded font-semibold text-orange-200"
+                    >
+                      DISPATCH RESCUE BOAT
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeEmergencies.length === 0}
+                      onClick={() => handleEmergencyAction('DISPATCH_FIRE')}
+                      className="py-2 px-3 bg-[#122645] hover:bg-[#193560] disabled:opacity-40 border border-slate-700 rounded font-semibold text-red-200 flex items-center justify-center gap-1.5"
+                    >
+                      <Flame className="w-3.5 h-3.5" />
+                      <span>DISPATCH FIREBOAT</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeEmergencies.length === 0}
+                      onClick={() => handleEmergencyAction('NOTIFY_SERVICES')}
+                      className="py-2 px-3 bg-[#122645] hover:bg-[#193560] disabled:opacity-40 border border-slate-700 rounded font-semibold text-sky-200"
+                    >
+                      NOTIFY SHORE EMERGENCY SERVICES
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                    <div className="font-semibold text-slate-300">
+                      Active Incidents ({activeEmergencies.length})
+                    </div>
+                    {activeEmergencies.length === 0 ? (
+                      <div className="p-3 bg-[#060D1B] border border-slate-800 rounded text-slate-400 text-center">
+                        No active harbour emergencies.
+                      </div>
+                    ) : (
+                      activeEmergencies.map((emg) => (
+                        <div
+                          key={emg.id}
+                          className="p-2.5 bg-red-950/40 border border-red-500/60 rounded space-y-1"
+                        >
+                          <div className="font-bold text-red-200">{emg.title}</div>
+                          <div className="text-[11px] text-slate-300">{emg.description}</div>
+                          <div className="text-[10px] font-mono-tabular text-red-300">
+                            Started {emg.startedAtSimTime} · Rescue: {emg.rescueDispatched ? 'YES' : 'NO'} · Fire:{' '}
+                            {emg.fireDispatched ? 'YES' : 'NO'}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 11. TRAFFIC LOG */}
+              {activeNav === 'TRAFFIC_LOG' && (
+                <div className="h-full flex flex-col gap-2">
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                      <input
+                        type="text"
+                        value={logSearch}
+                        onChange={(e) => setLogSearch(e.target.value)}
+                        placeholder="Search ship, action, result..."
+                        className="w-full bg-[#050B16] border border-slate-700 rounded pl-8 pr-2 py-1.5 text-xs text-slate-100"
+                      />
+                    </div>
+                    <select
+                      value={logCategory}
+                      onChange={(e) => setLogCategory(e.target.value as 'ALL' | LogCategory)}
+                      className="bg-[#050B16] border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200"
+                    >
+                      <option value="ALL">All</option>
+                      {(
+                        [
+                          'ARRIVAL',
+                          'DEPARTURE',
+                          'ROUTE',
+                          'BERTH',
+                          'SIGNAL',
+                          'TUG',
+                          'PILOT',
+                          'RADIO',
+                          'EMERGENCY',
+                          'COLLISION',
+                          'SYSTEM',
+                        ] as LogCategory[]
+                      ).map((c) => (
+                        <option key={c} value={c}>
+                          {c}
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => setCctvPtz((p) => ({ ...p, panDeg: p.panDeg - 15 }))}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded"
-                    >
-                      PAN ◀
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCctvPtz((p) => ({ ...p, panDeg: p.panDeg + 15 }))}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded"
-                    >
-                      ▶
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCctvPtz((p) => ({ ...p, zoomFov: Math.max(16, p.zoomFov - 8) }))}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded"
-                    >
-                      Z+
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCctvPtz((p) => ({ ...p, zoomFov: Math.min(62, p.zoomFov + 8) }))}
-                      className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded"
-                    >
-                      Z-
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCctvNightVision((n) => !n)}
-                      className={`px-2 py-1 rounded font-semibold ${
-                        cctvNightVision ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      NV
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCctvFollowShip((f) => !f)}
-                      className={`px-2 py-1 rounded font-semibold ${
-                        cctvFollowShip ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      TRACK
-                    </button>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
 
-          {/* CPA Collision Warning Banner */}
-          {simState.cpaAlerts.length > 0 && settings.gameplay.collisionAssistance && (
-            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 bg-red-950/95 border border-red-500 rounded shadow-xl flex items-center gap-2 text-xs text-red-100">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-              <span>
-                CPA ALERT: {simState.cpaAlerts[0].vesselAName} / {simState.cpaAlerts[0].vesselBName} · CPA{' '}
-                {simState.cpaAlerts[0].cpaNm} NM in {simState.cpaAlerts[0].tcpaMin} min
-              </span>
+                  <div className="flex-1 overflow-y-auto space-y-1">
+                    {simState.logbook
+                      .filter((entry) => {
+                        if (logCategory !== 'ALL' && entry.category !== logCategory) return false;
+                        if (!logSearch.trim()) return true;
+                        const q = logSearch.toLowerCase();
+                        return (
+                          entry.shipName.toLowerCase().includes(q) ||
+                          entry.action.toLowerCase().includes(q) ||
+                          entry.result.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((item) => (
+                        <div
+                          key={item.id}
+                          className={`p-2 rounded border text-[11px] ${
+                            item.severity === 'ALERT'
+                              ? 'bg-red-950/30 border-red-500/40'
+                              : item.severity === 'WARN'
+                              ? 'bg-amber-950/30 border-amber-500/40'
+                              : 'bg-[#060D1B] border-slate-800'
+                          }`}
+                        >
+                          <div className="flex justify-between font-mono-tabular text-[10px] text-sky-400">
+                            <span>
+                              {item.simTime} · {item.category}
+                            </span>
+                            <span>{item.status}</span>
+                          </div>
+                          <div className="font-semibold text-white mt-0.5">
+                            {item.shipName} — {item.action}
+                          </div>
+                          <div className="text-slate-300">{item.result}</div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* Center Viewport: 3D Harbour / 2D Radar / Split View */}
+        <main className="flex-1 relative min-w-0 flex overflow-hidden">
+          {(viewMode === 'RADAR' || viewMode === 'SPLIT') && (
+            <div className={`${viewMode === 'SPLIT' ? 'w-1/2 border-r border-slate-800' : 'w-full'} h-full relative`}>
+              <RadarCanvas
+                simRef={simRef}
+                selectedShipId={simState.selectedShipId}
+                onSelectShip={handleSelectShip}
+              />
             </div>
           )}
 
-          {/* Feedback Toast */}
-          {toastMsg && (
-            <div
-              className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded border shadow-xl text-xs font-medium ${
-                toastMsg.tone === 'ALERT'
-                  ? 'bg-red-950/95 border-red-500 text-red-100'
-                  : toastMsg.tone === 'WARN'
-                  ? 'bg-amber-950/95 border-amber-500 text-amber-100'
-                  : 'bg-[#0C1C38]/95 border-sky-500 text-sky-100'
-              }`}
-            >
-              {toastMsg.text}
+          {(viewMode === '3D' || viewMode === 'SPLIT') && (
+            <div className={`${viewMode === 'SPLIT' ? 'w-1/2' : 'w-full'} h-full relative`}>
+              <Harbour3D
+                simRef={simRef}
+                selectedShipId={simState.selectedShipId}
+                onSelectShip={handleSelectShip}
+                cameraPreset={cameraPreset}
+                cctvActive={cctvActive}
+                cctvStation={cctvStation}
+                cctvNightVision={cctvNightVision}
+                cctvPtz={cctvPtz}
+                cctvFollowShip={cctvFollowShip}
+                cctvPreviewCanvasRef={cctvPreviewCanvasRef}
+                settings={settings}
+              />
+
+              {/* 3D Camera Preset Strip */}
+              <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    ['OVERVIEW', 'Overview'],
+                    ['TOWER', 'Control Tower'],
+                    ['SHIP_FOLLOW', 'Follow Ship'],
+                    ['CONTAINER_TERMINAL', 'Containers'],
+                    ['TANKER_TERMINAL', 'Oil/LNG'],
+                    ['BERTH_CLOSEUP', 'Berths'],
+                  ] as Array<[CameraPreset, string]>
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setCctvActive(false);
+                      setCameraPreset(preset);
+                    }}
+                    className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                      !cctvActive && cameraPreset === preset
+                        ? 'bg-sky-600 border-sky-400 text-white'
+                        : 'bg-[#091224]/90 hover:bg-[#13233F] border-slate-700/70 text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Live CCTV Surveillance Overlay */}
+          {cctvActive && (
+            <div className="absolute top-14 left-3 z-20 w-72 bg-[#071022]/95 border border-slate-700 rounded shadow-2xl p-2.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5" /> HARBOUR CCTV
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCctvActive(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <select
+                value={cctvStation}
+                onChange={(e) => setCctvStation(e.target.value as CctvStationId)}
+                className="w-full bg-[#050B16] border border-slate-700 rounded px-2 py-1 text-[11px]"
+              >
+                {CCTV_STATIONS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {viewMode === 'RADAR' && (
+                <canvas
+                  ref={cctvPreviewCanvasRef}
+                  width={260}
+                  height={146}
+                  className="w-full rounded border border-slate-800 bg-black"
+                />
+              )}
+              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setCctvNightVision((n) => !n)}
+                  className={`py-1 rounded border font-semibold ${
+                    cctvNightVision
+                      ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200'
+                      : 'bg-[#050B16] border-slate-700 text-slate-300'
+                  }`}
+                >
+                  Night Vision {cctvNightVision ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCctvFollowShip((f) => !f)}
+                  className={`py-1 rounded border font-semibold ${
+                    cctvFollowShip
+                      ? 'bg-sky-600/30 border-sky-400 text-sky-200'
+                      : 'bg-[#050B16] border-slate-700 text-slate-300'
+                  }`}
+                >
+                  Track Ship {cctvFollowShip ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="space-y-1 text-[10px] text-slate-400">
+                <div className="flex items-center justify-between">
+                  <span>Zoom FOV ({cctvPtz.zoomFov}°)</span>
+                  <input
+                    type="range"
+                    min={16}
+                    max={65}
+                    value={cctvPtz.zoomFov}
+                    onChange={(e) =>
+                      setCctvPtz((p) => ({ ...p, zoomFov: Number(e.target.value) }))
+                    }
+                    className="w-32 accent-sky-400"
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Pan ({cctvPtz.panDeg}°)</span>
+                  <input
+                    type="range"
+                    min={-70}
+                    max={70}
+                    value={cctvPtz.panDeg}
+                    onChange={(e) =>
+                      setCctvPtz((p) => ({ ...p, panDeg: Number(e.target.value) }))
+                    }
+                    className="w-32 accent-sky-400"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tutorial Guided Checklist */}
+          {simState.mode === 'TUTORIAL' && settings.gameplay.tutorialAssistance && (
+            <div className="absolute bottom-14 left-3 z-20 w-80 bg-[#081226]/95 border border-emerald-500/40 rounded shadow-xl p-3 text-xs space-y-1.5">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>VTS Officer Training Guide</span>
+              </div>
+              {tutorialChecklist.map((step, i) => (
+                <div
+                  key={i}
+                  className={`flex items-start gap-2 text-[11px] ${
+                    step.done ? 'text-emerald-300 line-through opacity-75' : 'text-slate-200'
+                  }`}
+                >
+                  <CheckCircle2
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      step.done ? 'text-emerald-400' : 'text-slate-600'
+                    }`}
+                  />
+                  <span>{step.label}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Notification Banners Stack */}
+          {visibleNotifications.length > 0 && (
+            <div className="absolute top-3 right-3 z-20 w-80 space-y-1.5 pointer-events-auto">
+              {visibleNotifications.map((n) => (
+                <div
+                  key={n.id}
+                  onClick={() => n.vesselId && handleSelectShip(n.vesselId)}
+                  className={`p-2.5 rounded border shadow-lg text-xs flex items-start justify-between gap-2 cursor-pointer ${
+                    n.severity === 'ALERT'
+                      ? 'bg-red-950/95 border-red-500 text-red-100'
+                      : n.severity === 'WARN'
+                      ? 'bg-amber-950/95 border-amber-500 text-amber-100'
+                      : n.severity === 'SUCCESS'
+                      ? 'bg-emerald-950/95 border-emerald-500 text-emerald-100'
+                      : 'bg-[#0B1730]/95 border-sky-500/70 text-sky-100'
+                  }`}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-mono-tabular text-[10px] font-bold flex items-center gap-1">
+                      <Bell className="w-3 h-3 shrink-0" />
+                      <span>{n.code}</span>
+                    </div>
+                    <div className="text-[11px] leading-snug">{n.message}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDismissedNotifIds((prev) => new Set(prev).add(n.id));
+                    }}
+                    className="p-0.5 text-slate-300 hover:text-white shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Live Automatic AI Radio Subtitle Bar */}
+          {settings.radio.subtitlesEnabled && activeSubtitle && (
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-2xl w-[90%] bg-[#040914]/92 border border-sky-500/50 rounded px-4 py-2 text-xs shadow-2xl flex items-center gap-2.5">
+              <Subtitles className="w-4 h-4 text-sky-400 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-mono-tabular text-[10px] text-sky-400 mr-1.5">
+                  [CH {String(activeSubtitle.channel).padStart(2, '0')}]
+                </span>
+                <span className="font-bold text-white mr-1">{activeSubtitle.sender}:</span>
+                <span className="text-slate-100">{activeSubtitle.text}</span>
+              </div>
             </div>
           )}
         </main>
 
-        {/* RIGHT INSPECTOR */}
-        <aside className="w-[335px] shrink-0 overflow-hidden">
+        {/* Right Vessel Operational Inspector */}
+        <div className="w-[325px] shrink-0 overflow-hidden">
           <RightInspector
             sim={simState}
             vessel={selectedVessel}
-            activeTab={inspectorTab}
-            onTabChange={setInspectorTab}
-            routeEditMode={routeEditMode}
-            onToggleRouteEditMode={() => setRouteEditMode((m) => !m)}
-            onAcceptArrival={handleAcceptArrival}
-            onHoldArrival={handleHoldArrival}
-            onRejectArrival={handleRejectArrival}
+            onApproveRoute={handleApproveRoute}
+            onRejectRoute={handleRejectRoute}
+            onConfirmBerth={handleConfirmBerth}
             onAssignPilot={handleAssignPilot}
             onAssignTug={handleAssignTug}
-            onAssignBerth={handleAssignBerth}
-            onSelectChannel={handleSelectChannel}
             onAuthorizeEntry={handleAuthorizeEntry}
-            onRequestDeparture={handleRequestDeparture}
-            onApproveDeparture={handleApproveDeparture}
-            onHoldDeparture={handleHoldDeparture}
-            onClearBerth={handleClearBerth}
             onAuthorizeDeparture={handleAuthorizeDeparture}
-            onCancelDeparture={handleCancelDeparture}
-            onCreateRoute={handleCreateRoute}
-            onValidateRoute={handleValidateRoute}
-            onApproveRoute={handleApproveRoute}
-            onLockRoute={handleLockRoute}
-            onUnlockRoute={handleUnlockRoute}
-            onCancelRoute={handleCancelRoute}
-            onDeleteWaypoint={handleDeleteWaypoint}
-            onVesselCommand={(vid, cmd, val) => {
-              const res = executeVesselCommand(simRef.current, vid, cmd, val);
-              simRef.current = res.nextState;
-              setSimState(res.nextState);
-              notify(res.feedback, res.executed ? 'INFO' : 'WARN');
-            }}
+            onHoldOrResume={(vid, hold) => commitSim((s) => holdOrResumeVessel(s, vid, hold))}
           />
-        </aside>
+        </div>
       </div>
 
-      {/* ==================== BOTTOM VHF RADIO & EVENT FEED ==================== */}
-      <footer className="h-[172px] shrink-0">
-        <VhfRadioConsole
-          simRef={simRef}
-          selectedShipId={simState.selectedShipId}
-          radioHistory={simState.radioHistory}
-          settings={settings}
-          onTransmitText={handleVhfTransmit}
-          pttTriggerCount={0}
-          pttHeldExternal={pttHeld}
-        />
-      </footer>
-
-      {/* ==================== MODALS ==================== */}
-      {activeModal === 'TRAFFIC' && (
-        <TrafficDashboardModal
-          sim={simState}
-          onSelectShip={handleSelectShip}
-          onClose={() => setActiveModal(null)}
-        />
-      )}
-      {activeModal === 'LOGBOOK' && (
-        <LogbookModal sim={simState} onClose={() => setActiveModal(null)} />
-      )}
+      {/* Modals */}
       {activeModal === 'SAVELOAD' && (
         <SaveLoadModal
           sim={simState}
           onLoadState={(loaded) => {
             simRef.current = loaded;
             setSimState(loaded);
-            notify('Watch state restored from save slot.');
+            maritimeAudio.stopAllRadio();
+            maritimeAudio.markInitialRead(loaded.radioHistory);
           }}
           onClose={() => setActiveModal(null)}
         />
       )}
+
       {activeModal === 'SETTINGS' && (
         <SettingsModal
           settings={settings}
           onUpdateSettings={(next) => {
             setSettings(next);
             saveSettings(next);
-            maritimeAudio.updateSettings(next.audio);
+            maritimeAudio.updateSettings(next.audio, next.radio);
           }}
           onClose={() => setActiveModal(null)}
         />
       )}
-      {activeModal === 'SCENARIO' && (
-        <ScenarioEditorModal
-          sim={simState}
-          onApplyScenario={(updated) => {
-            simRef.current = updated;
-            setSimState(updated);
-          }}
-          onClose={() => setActiveModal(null)}
-        />
-      )}
+
       {activeModal === 'REPORT' && (
         <ShiftReportModal sim={simState} onClose={() => setActiveModal(null)} />
       )}

@@ -21,59 +21,47 @@ import {
 
 export const PORTS: PortConfig[] = [
   {
+    id: 'harbour_bay',
+    name: 'Port of Haven Bay',
+    tier: 'SMALL',
+    unlockScore: 0,
+    country: 'Coastal Port Authority',
+    unLocode: 'GBHVN',
+    vtsCallSign: 'Haven Port Control',
+    workingChannel: 12,
+    description: 'Regional commercial harbour ideal for Junior Officers — container, bulk, and Ro-Ro berths.',
+  },
+  {
     id: 'meridian',
     name: 'Port of Meridian',
+    tier: 'MEDIUM',
+    unlockScore: 0,
     country: 'North Sea Maritime Authority',
     unLocode: 'NLMRD',
     vtsCallSign: 'Meridian Port Control',
     workingChannel: 12,
-    tugChannel: 14,
-    pilotChannel: 9,
-    description: 'Deepwater international container, LNG, tanker, and cruise gateway with dual-lane TSS.',
-    waterTint: '#0A2842',
-  },
-  {
-    id: 'fjordhaven',
-    name: 'Fjordhaven Energy Terminal',
-    country: 'Nordic Coast Directorate',
-    unLocode: 'NOFJH',
-    vtsCallSign: 'Fjordhaven VTS',
-    workingChannel: 11,
-    tugChannel: 14,
-    pilotChannel: 9,
-    description: 'High-current northern energy hub handling VLCC tankers, LNG carriers, and bulk ore.',
-    waterTint: '#082338',
+    description: 'Deepwater international container, oil, LNG, and cruise gateway with dual-lane TSS.',
   },
   {
     id: 'eurodelta',
     name: 'Europort Delta Gateway',
+    tier: 'MEGAPORT',
+    unlockScore: 250,
     country: 'Atlantic Port Commission',
     unLocode: 'BEEDG',
     vtsCallSign: 'Delta Traffic Control',
-    workingChannel: 12,
-    tugChannel: 15,
-    pilotChannel: 10,
-    description: 'Ultra-high-density multi-terminal megaport with tight breakwater approaches.',
-    waterTint: '#0D2C45',
+    workingChannel: 14,
+    description: 'High-density international megaport (Unlocks at 250 Career Points or Free Play).',
   },
 ];
 
 export const DEFAULT_SHORTCUTS: Record<string, string> = {
-  RADAR_VIEW: 'F1',
-  HARBOUR_3D_VIEW: 'F2',
-  SPLIT_VIEW: 'F3',
-  SHIP_INFO: 'F4',
-  ARRIVAL_PANEL: 'F5',
-  DEPARTURE_PANEL: 'F6',
-  ROUTE_PANEL: 'F7',
-  TUG_PANEL: 'F8',
-  PILOT_PANEL: 'F9',
-  WEATHER_PANEL: 'F10',
-  FULLSCREEN: 'F11',
+  VIEW_3D: 'F1',
+  VIEW_RADAR: 'F2',
+  VIEW_SPLIT: 'F3',
   PAUSE_SIM: 'Space',
-  CONFIRM_ACTION: 'Enter',
+  FULLSCREEN: 'F11',
   CLOSE_PANEL: 'Escape',
-  PTT_KEY: 'KeyT',
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -82,28 +70,26 @@ export const DEFAULT_SETTINGS: GameSettings = {
     shadows: true,
     waterQuality: 'HIGH',
     antialiasing: true,
-    vsync: true,
     fullscreen: false,
+    resolutionScale: 1.0,
   },
   audio: {
     masterVolume: 0.75,
-    radioVolume: 0.85,
-    environmentVolume: 0.5,
+    environmentVolume: 0.45,
     shipVolume: 0.65,
-    musicVolume: 0.25,
+  },
+  radio: {
+    autoRadioEnabled: true,
+    portControlVolume: 0.9,
+    shipVoiceVolume: 0.85,
+    radioStaticLevel: 0.35,
+    voiceName: 'default',
+    conversationSpeed: 1.0,
+    subtitlesEnabled: true,
   },
   controls: {
     cameraSensitivity: 1.0,
-    mouseSensitivity: 1.0,
     shortcuts: { ...DEFAULT_SHORTCUTS },
-  },
-  radio: {
-    microphoneDeviceId: 'default',
-    inputSensitivity: 0.6,
-    voiceRecognitionEnabled: true,
-    ttsEnabled: true,
-    speechVolume: 0.9,
-    pttKey: 'KeyT',
   },
   gameplay: {
     difficulty: 'OFFICER',
@@ -122,6 +108,7 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'North Container Terminal',
       terminalType: 'CONTAINER',
       maxLength: 390,
+      maxWidth: 54,
       maxDraft: 15.8,
       x: -1020,
       z: -620,
@@ -138,6 +125,7 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'North Container Terminal',
       terminalType: 'CONTAINER',
       maxLength: 360,
+      maxWidth: 48,
       maxDraft: 15.0,
       x: -680,
       z: -620,
@@ -146,7 +134,7 @@ export function createInitialBerths(): Berth[] {
       heading: 270,
       status: 'OCCUPIED',
       currentVesselId: 'v-nordic-horizon',
-      expectedAvailableTime: '08:15',
+      expectedAvailableTime: '07:05',
     },
     {
       id: 'CT-03',
@@ -154,7 +142,8 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'North Container Terminal',
       terminalType: 'CONTAINER',
       maxLength: 310,
-      maxDraft: 13.5,
+      maxWidth: 44,
+      maxDraft: 13.8,
       x: -1240,
       z: -420,
       approachX: -1080,
@@ -170,6 +159,7 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'Meridian Oil Terminal',
       terminalType: 'OIL',
       maxLength: 320,
+      maxWidth: 50,
       maxDraft: 15.5,
       x: -220,
       z: -680,
@@ -186,6 +176,7 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'Meridian Oil Terminal',
       terminalType: 'OIL',
       maxLength: 275,
+      maxWidth: 45,
       maxDraft: 14.0,
       x: 40,
       z: -680,
@@ -202,6 +193,7 @@ export function createInitialBerths(): Berth[] {
       terminalName: 'CryoGas LNG Terminal',
       terminalType: 'LNG',
       maxLength: 315,
+      maxWidth: 50,
       maxDraft: 14.2,
       x: 290,
       z: -680,
@@ -215,9 +207,10 @@ export function createInitialBerths(): Berth[] {
     {
       id: 'BK-01',
       code: 'BK-01',
-      terminalName: 'West Bulk Ore Terminal',
+      terminalName: 'West Bulk Cargo Terminal',
       terminalType: 'BULK',
       maxLength: 290,
+      maxWidth: 42,
       maxDraft: 14.8,
       x: -1280,
       z: -140,
@@ -231,10 +224,11 @@ export function createInitialBerths(): Berth[] {
     {
       id: 'BK-02',
       code: 'BK-02',
-      terminalName: 'West Bulk Ore Terminal',
+      terminalName: 'West Bulk Cargo Terminal',
       terminalType: 'BULK',
       maxLength: 250,
-      maxDraft: 13.0,
+      maxWidth: 38,
+      maxDraft: 13.8,
       x: -1280,
       z: 140,
       approachX: -1100,
@@ -242,14 +236,15 @@ export function createInitialBerths(): Berth[] {
       heading: 0,
       status: 'OCCUPIED',
       currentVesselId: 'v-iron-vanguard',
-      expectedAvailableTime: '08:40',
+      expectedAvailableTime: '07:40',
     },
     {
       id: 'GC-01',
       code: 'GC-01',
-      terminalName: 'Central General Cargo Quay',
+      terminalName: 'General Cargo Terminal',
       terminalType: 'GENERAL',
-      maxLength: 210,
+      maxLength: 220,
+      maxWidth: 32,
       maxDraft: 11.5,
       x: -1280,
       z: 390,
@@ -263,9 +258,10 @@ export function createInitialBerths(): Berth[] {
     {
       id: 'PAX-01',
       code: 'PAX-01',
-      terminalName: 'International Cruise Terminal',
+      terminalName: 'International Passenger Terminal',
       terminalType: 'PASSENGER',
       maxLength: 345,
+      maxWidth: 45,
       maxDraft: 11.2,
       x: -980,
       z: 660,
@@ -277,12 +273,13 @@ export function createInitialBerths(): Berth[] {
       expectedAvailableTime: 'NOW',
     },
     {
-      id: 'PAX-02',
-      code: 'PAX-02',
-      terminalName: 'International Cruise Terminal',
-      terminalType: 'PASSENGER',
-      maxLength: 290,
-      maxDraft: 10.5,
+      id: 'RORO-01',
+      code: 'RORO-01',
+      terminalName: 'South Ro-Ro Terminal',
+      terminalType: 'RORO',
+      maxLength: 240,
+      maxWidth: 34,
+      maxDraft: 9.8,
       x: -640,
       z: 660,
       approachX: -620,
@@ -293,52 +290,21 @@ export function createInitialBerths(): Berth[] {
       expectedAvailableTime: 'NOW',
     },
     {
-      id: 'RORO-01',
-      code: 'RORO-01',
-      terminalName: 'South Ro-Ro Ferry Terminal',
-      terminalType: 'RORO',
-      maxLength: 230,
-      maxDraft: 9.8,
-      x: -360,
-      z: 660,
-      approachX: -360,
-      approachZ: 490,
-      heading: 90,
-      status: 'AVAILABLE',
-      currentVesselId: null,
-      expectedAvailableTime: 'NOW',
-    },
-    {
       id: 'SY-01',
       code: 'SY-01',
-      terminalName: 'Meridian Drydock & Shipyard',
+      terminalName: 'Harbour Shipyard & Drydock',
       terminalType: 'SHIPYARD',
       maxLength: 260,
-      maxDraft: 11.0,
-      x: -80,
+      maxWidth: 40,
+      maxDraft: 11.5,
+      x: -240,
       z: 660,
-      approachX: -80,
+      approachX: -240,
       approachZ: 490,
       heading: 90,
       status: 'AVAILABLE',
       currentVesselId: null,
       expectedAvailableTime: 'NOW',
-    },
-    {
-      id: 'MD-01',
-      code: 'MD-01',
-      terminalName: 'Maintenance & Layby Dock',
-      terminalType: 'SHIPYARD',
-      maxLength: 190,
-      maxDraft: 9.5,
-      x: 160,
-      z: 660,
-      approachX: 160,
-      approachZ: 490,
-      heading: 90,
-      status: 'RESTRICTED',
-      currentVesselId: null,
-      expectedAvailableTime: '14:00',
     },
   ];
 }
@@ -347,7 +313,7 @@ export function createInitialChannels(): Channel[] {
   return [
     {
       id: 'CH-ALPHA',
-      name: 'Channel Alpha (Main Inbound)',
+      name: 'Main Entry Channel (Alpha)',
       direction: 'INBOUND',
       status: 'OPEN',
       signalState: 'PROCEED_CLEAR',
@@ -365,7 +331,7 @@ export function createInitialChannels(): Channel[] {
     },
     {
       id: 'CH-BRAVO',
-      name: 'Channel Bravo (Main Outbound)',
+      name: 'Main Exit Channel (Bravo)',
       direction: 'OUTBOUND',
       status: 'OPEN',
       signalState: 'PROCEED_CLEAR',
@@ -383,7 +349,7 @@ export function createInitialChannels(): Channel[] {
     },
     {
       id: 'CH-ENERGY',
-      name: 'Energy Terminal Spur',
+      name: 'Energy Terminal Secondary Channel',
       direction: 'TWO_WAY',
       status: 'OPEN',
       signalState: 'PROCEED_ON_INSTRUCTION',
@@ -399,7 +365,7 @@ export function createInitialChannels(): Channel[] {
     },
     {
       id: 'CH-SOUTH',
-      name: 'Passenger & Ro-Ro Basin',
+      name: 'South Basin Secondary Channel',
       direction: 'TWO_WAY',
       status: 'OPEN',
       signalState: 'PROCEED_ON_INSTRUCTION',
@@ -418,7 +384,7 @@ export function createInitialChannels(): Channel[] {
 
 export function createInitialBuoys(): NavBuoy[] {
   return [
-    { id: 'RW-SEA', label: 'SEA BUOY (RW)', kind: 'SAFE_WATER', x: 1820, z: 0, lightColor: '#FFFFFF', flashPeriodSec: 4 },
+    { id: 'RW-SEA', label: 'SEA BUOY', kind: 'SAFE_WATER', x: 1820, z: 0, lightColor: '#FFFFFF', flashPeriodSec: 4 },
     { id: 'G-1', label: 'A-1 STBD', kind: 'STARBOARD', x: 1500, z: -185, lightColor: '#22C55E', flashPeriodSec: 3 },
     { id: 'R-2', label: 'B-2 PORT', kind: 'PORT', x: 1500, z: 185, lightColor: '#EF4444', flashPeriodSec: 3 },
     { id: 'G-3', label: 'A-3 STBD', kind: 'STARBOARD', x: 1020, z: -180, lightColor: '#22C55E', flashPeriodSec: 3 },
@@ -437,7 +403,7 @@ export function createInitialRestrictedZones(): RestrictedZone[] {
   return [
     {
       id: 'REST-CABLE',
-      name: 'Submarine High-Voltage Cable Zone',
+      name: 'Submarine Power Cable Zone',
       reason: 'No anchoring or deep-draft transit',
       minDepthMeters: 14,
       x: 920,
@@ -457,8 +423,8 @@ export function createInitialRestrictedZones(): RestrictedZone[] {
     },
     {
       id: 'REST-NAVAL',
-      name: 'Coast Guard & Patrol Security Zone',
-      reason: 'Authorized Harbour Patrol & SAR Craft Only',
+      name: 'Harbour Security Zone',
+      reason: 'Authorized Harbour Craft Only',
       minDepthMeters: 12,
       x: 220,
       z: 360,
@@ -472,25 +438,25 @@ export function createInitialAnchorages(): AnchorageZone[] {
   return [
     { id: 'ANC-OUT-N', name: 'Outer Anchorage North', kind: 'OUTER', x: 1420, z: -720, radius: 240 },
     { id: 'ANC-OUT-S', name: 'Outer Anchorage South', kind: 'OUTER', x: 1420, z: 720, radius: 240 },
-    { id: 'ANC-INN', name: 'Inner Waiting Anchorage', kind: 'INNER', x: -160, z: 330, radius: 140 },
+    { id: 'ANC-INN', name: 'Inner Anchorage', kind: 'INNER', x: -160, z: 330, radius: 140 },
   ];
 }
 
 export function createInitialPilots(): Pilot[] {
   return [
-    { id: 'PIL-01', name: 'Capt. Henrik Lindqvist', licenseGrade: 'Unlimited VLCC / ULCS', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-01', locationLabel: 'Pilot Station' },
-    { id: 'PIL-02', name: 'Capt. Elena Rostova', licenseGrade: 'Unlimited LNG / Tanker', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-02', locationLabel: 'Pilot Station' },
-    { id: 'PIL-03', name: 'Capt. Marcus Vance', licenseGrade: 'Senior Harbour Pilot', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-01', locationLabel: 'Pilot Station' },
-    { id: 'PIL-04', name: 'Capt. Kenji Takahashi', licenseGrade: 'Harbour Pilot Class I', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-02', locationLabel: 'Pilot Station' },
+    { id: 'PIL-01', name: 'Capt. Henrik Lindqvist', licenseGrade: 'Unlimited VLCC / ULCS', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-01', boardingPoint: 'Sea Buoy PBS-1', locationLabel: 'Pilot Station' },
+    { id: 'PIL-02', name: 'Capt. Elena Rostova', licenseGrade: 'Unlimited LNG / Tanker', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-02', boardingPoint: 'Sea Buoy PBS-1', locationLabel: 'Pilot Station' },
+    { id: 'PIL-03', name: 'Capt. Marcus Vance', licenseGrade: 'Senior Harbour Pilot', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-01', boardingPoint: 'Sea Buoy PBS-1', locationLabel: 'Pilot Station' },
+    { id: 'PIL-04', name: 'Capt. Kenji Takahashi', licenseGrade: 'Harbour Pilot Class I', status: 'AVAILABLE', assignedVesselId: null, pilotBoatId: 'PB-02', boardingPoint: 'Sea Buoy PBS-1', locationLabel: 'Pilot Station' },
   ];
 }
 
 export function createInitialTugboats(): Tugboat[] {
   return [
-    { id: 'TUG-01', name: 'RT Titan', callSign: 'Meridian Tug 1', bollardPullTons: 85, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -340, z: 350, heading: 0, speed: 0, homeX: -340, homeZ: 350 },
-    { id: 'TUG-02', name: 'RT Atlas', callSign: 'Meridian Tug 2', bollardPullTons: 85, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -290, z: 350, heading: 0, speed: 0, homeX: -290, homeZ: 350 },
-    { id: 'TUG-03', name: 'RT Vanguard', callSign: 'Meridian Tug 3', bollardPullTons: 70, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -240, z: 350, heading: 0, speed: 0, homeX: -240, homeZ: 350 },
-    { id: 'TUG-04', name: 'RT Borealis', callSign: 'Meridian Tug 4', bollardPullTons: 70, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -190, z: 350, heading: 0, speed: 0, homeX: -190, homeZ: 350 },
+    { id: 'TUG-01', name: 'RT Titan', callSign: 'Harbour Tug 1', bollardPullTons: 85, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -340, z: 350, heading: 0, speed: 0, homeX: -340, homeZ: 350 },
+    { id: 'TUG-02', name: 'RT Atlas', callSign: 'Harbour Tug 2', bollardPullTons: 85, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -290, z: 350, heading: 0, speed: 0, homeX: -290, homeZ: 350 },
+    { id: 'TUG-03', name: 'RT Vanguard', callSign: 'Harbour Tug 3', bollardPullTons: 70, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -240, z: 350, heading: 0, speed: 0, homeX: -240, homeZ: 350 },
+    { id: 'TUG-04', name: 'RT Borealis', callSign: 'Harbour Tug 4', bollardPullTons: 70, status: 'STANDBY', operation: 'NONE', assignedVesselId: null, x: -190, z: 350, heading: 0, speed: 0, homeX: -190, homeZ: 350 },
   ];
 }
 
@@ -503,13 +469,46 @@ export function createInitialPilotBoats(): PilotBoatUnit[] {
 
 export function createInitialServiceBoats(): ServiceBoatUnit[] {
   return [
-    { id: 'SAR-01', name: 'Lifeboat Guardian', kind: 'RESCUE', x: 160, z: 245, heading: 0, speed: 0, homeX: 160, homeZ: 245, targetEmergencyId: null, status: 'STANDBY' },
+    { id: 'SAR-01', name: 'Rescue Boat Guardian', kind: 'RESCUE', x: 160, z: 245, heading: 0, speed: 0, homeX: 160, homeZ: 245, targetEmergencyId: null, status: 'STANDBY' },
     { id: 'FIRE-01', name: 'Fireboat Poseidon', kind: 'FIRE', x: 110, z: 245, heading: 0, speed: 0, homeX: 110, homeZ: 245, targetEmergencyId: null, status: 'STANDBY' },
     { id: 'PAT-01', name: 'Harbour Patrol 7', kind: 'PATROL', x: 300, z: 245, heading: 90, speed: 0, homeX: 300, homeZ: 245, targetEmergencyId: null, status: 'STANDBY' },
   ];
 }
 
-export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' | 'cog' | 'speed' | 'targetSpeed' | 'targetCourse' | 'navStatus' | 'etaStr' | 'requestedDepartureTime' | 'arrivalAccepted' | 'arrivalRejected' | 'entryAuthorized' | 'departureRequested' | 'departureApproved' | 'departureAuthorized' | 'cargoProgress' | 'assignedBerthId' | 'assignedChannelId' | 'pilotId' | 'pilotBoarded' | 'tugboatIds' | 'route' | 'currentWaypointIdx' | 'followingRoute' | 'holdingPosition' | 'emergency' | 'trail' | 'actionHistory'>> = [
+export const VESSEL_TEMPLATES: Array<
+  Omit<
+    Vessel,
+    | 'id'
+    | 'x'
+    | 'z'
+    | 'heading'
+    | 'cog'
+    | 'speed'
+    | 'targetSpeed'
+    | 'targetCourse'
+    | 'navStatus'
+    | 'etaStr'
+    | 'requestedDepartureTime'
+    | 'arrivalRequested'
+    | 'entryAuthorized'
+    | 'departureRequested'
+    | 'departureAuthorized'
+    | 'cargoProgress'
+    | 'assignedBerthId'
+    | 'berthConfirmed'
+    | 'assignedChannelId'
+    | 'pilotId'
+    | 'pilotBoarded'
+    | 'tugboatIds'
+    | 'route'
+    | 'currentWaypointIdx'
+    | 'followingRoute'
+    | 'holdingPosition'
+    | 'emergency'
+    | 'trail'
+    | 'actionHistory'
+  >
+> = [
   {
     name: 'MV Ocean Star',
     callSign: 'V7OS4',
@@ -522,11 +521,11 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     width: 40,
     draft: 13.4,
     maxSpeed: 18,
-    acceleration: 0.35,
-    deceleration: 0.45,
-    turnRateDegPerSec: 3.4,
+    acceleration: 0.4,
+    deceleration: 0.5,
+    turnRateDegPerSec: 3.6,
     turningRadius: 420,
-    destination: 'Meridian CT-01',
+    destination: 'Container Terminal',
     requestedTerminal: 'CONTAINER',
     hullColor: '#1E4E79',
     voicePitch: 0.92,
@@ -544,11 +543,11 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     width: 44,
     draft: 14.2,
     maxSpeed: 15,
-    acceleration: 0.25,
-    deceleration: 0.32,
-    turnRateDegPerSec: 2.6,
+    acceleration: 0.28,
+    deceleration: 0.35,
+    turnRateDegPerSec: 2.8,
     turningRadius: 480,
-    destination: 'Meridian OT-01',
+    destination: 'Oil Terminal',
     requestedTerminal: 'OIL',
     hullColor: '#7F1D1D',
     voicePitch: 0.85,
@@ -566,11 +565,11 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     width: 46,
     draft: 12.1,
     maxSpeed: 17,
-    acceleration: 0.3,
-    deceleration: 0.38,
-    turnRateDegPerSec: 2.9,
+    acceleration: 0.32,
+    deceleration: 0.4,
+    turnRateDegPerSec: 3.0,
     turningRadius: 450,
-    destination: 'CryoGas LNG-01',
+    destination: 'LNG Terminal',
     requestedTerminal: 'LNG',
     hullColor: '#0F4C5C',
     voicePitch: 1.05,
@@ -592,7 +591,7 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     deceleration: 0.55,
     turnRateDegPerSec: 4.0,
     turningRadius: 340,
-    destination: 'Cruise PAX-01',
+    destination: 'Passenger Terminal',
     requestedTerminal: 'PASSENGER',
     hullColor: '#F1F5F9',
     voicePitch: 1.08,
@@ -610,11 +609,11 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     width: 32,
     draft: 13.6,
     maxSpeed: 14.5,
-    acceleration: 0.28,
-    deceleration: 0.35,
-    turnRateDegPerSec: 3.1,
+    acceleration: 0.3,
+    deceleration: 0.38,
+    turnRateDegPerSec: 3.2,
     turningRadius: 390,
-    destination: 'Bulk Ore BK-01',
+    destination: 'Bulk Cargo Terminal',
     requestedTerminal: 'BULK',
     hullColor: '#78350F',
     voicePitch: 0.88,
@@ -636,7 +635,7 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     deceleration: 0.6,
     turnRateDegPerSec: 4.5,
     turningRadius: 290,
-    destination: 'Ro-Ro RORO-01',
+    destination: 'Ro-Ro Terminal',
     requestedTerminal: 'RORO',
     hullColor: '#1D4ED8',
     voicePitch: 1.0,
@@ -658,7 +657,7 @@ export const VESSEL_TEMPLATES: Array<Omit<Vessel, 'id' | 'x' | 'z' | 'heading' |
     deceleration: 0.5,
     turnRateDegPerSec: 4.4,
     turningRadius: 270,
-    destination: 'General GC-01',
+    destination: 'General Cargo Terminal',
     requestedTerminal: 'GENERAL',
     hullColor: '#334155',
     voicePitch: 0.95,
@@ -674,24 +673,28 @@ export function formatSimTime(simTimeSec: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function createWeatherForPreset(preset: 'CALM' | 'DYNAMIC' | 'SEVERE', conditionOverride?: WeatherCondition): WeatherState {
+export function createWeatherForPreset(
+  preset: 'CALM' | 'DYNAMIC' | 'SEVERE',
+  conditionOverride?: WeatherCondition
+): WeatherState {
   const cond: WeatherCondition =
-    conditionOverride ??
-    (preset === 'SEVERE' ? 'STRONG_WINDS' : preset === 'DYNAMIC' ? 'CLEAR' : 'CLEAR');
+    conditionOverride ?? (preset === 'SEVERE' ? 'STORM' : 'CLEAR');
 
   switch (cond) {
+    case 'CLOUDY':
+      return { condition: 'CLOUDY', windSpeedKnots: 12, windDirDeg: 245, visibilityNm: 8.0, tideMeters: 2.2, tideTrend: 'RISING', currentSpeedKnots: 1.0, currentDirDeg: 210, seaState: 2 };
     case 'FOG':
-      return { condition: 'FOG', windSpeedKnots: 8, windDirDeg: 225, visibilityNm: 0.6, tideMeters: 2.1, tideTrend: 'RISING', currentSpeedKnots: 0.9, currentDirDeg: 195, seaState: 2 };
+      return { condition: 'FOG', windSpeedKnots: 7, windDirDeg: 225, visibilityNm: 0.5, tideMeters: 2.1, tideTrend: 'RISING', currentSpeedKnots: 0.9, currentDirDeg: 195, seaState: 2 };
     case 'RAIN':
       return { condition: 'RAIN', windSpeedKnots: 16, windDirDeg: 260, visibilityNm: 3.2, tideMeters: 2.6, tideTrend: 'RISING', currentSpeedKnots: 1.2, currentDirDeg: 205, seaState: 3 };
     case 'HEAVY_RAIN':
       return { condition: 'HEAVY_RAIN', windSpeedKnots: 24, windDirDeg: 275, visibilityNm: 1.4, tideMeters: 3.0, tideTrend: 'SLACK', currentSpeedKnots: 1.6, currentDirDeg: 215, seaState: 4 };
-    case 'THUNDERSTORM':
-      return { condition: 'THUNDERSTORM', windSpeedKnots: 34, windDirDeg: 290, visibilityNm: 0.9, tideMeters: 3.4, tideTrend: 'FALLING', currentSpeedKnots: 2.1, currentDirDeg: 230, seaState: 5 };
+    case 'STORM':
+      return { condition: 'STORM', windSpeedKnots: 38, windDirDeg: 295, visibilityNm: 0.8, tideMeters: 3.5, tideTrend: 'FALLING', currentSpeedKnots: 2.3, currentDirDeg: 235, seaState: 6 };
     case 'STRONG_WINDS':
       return { condition: 'STRONG_WINDS', windSpeedKnots: 32, windDirDeg: 310, visibilityNm: 4.5, tideMeters: 2.9, tideTrend: 'FALLING', currentSpeedKnots: 1.9, currentDirDeg: 240, seaState: 5 };
     default:
-      return { condition: 'CLEAR', windSpeedKnots: 10, windDirDeg: 240, visibilityNm: 10.0, tideMeters: 2.3, tideTrend: 'RISING', currentSpeedKnots: 0.8, currentDirDeg: 210, seaState: 2 };
+      return { condition: 'CLEAR', windSpeedKnots: 9, windDirDeg: 240, visibilityNm: 10.0, tideMeters: 2.3, tideTrend: 'RISING', currentSpeedKnots: 0.8, currentDirDeg: 210, seaState: 2 };
   }
 }
 
@@ -702,8 +705,8 @@ export function createInitialSimulation(options: {
   difficulty?: DifficultyLevel;
   weatherCondition?: WeatherCondition;
 }): SimulationState {
-  const port = PORTS.find((p) => p.id === (options.portId ?? 'meridian')) ?? PORTS[0];
-  const mode: GameMode = options.mode ?? 'FREE';
+  const port = PORTS.find((p) => p.id === (options.portId ?? 'meridian')) ?? PORTS[1];
+  const mode: GameMode = options.mode ?? 'FREE_PLAY';
   const shift: ShiftType = options.shift ?? 'MORNING';
   const difficulty: DifficultyLevel = options.difficulty ?? 'OFFICER';
 
@@ -715,92 +718,106 @@ export function createInitialSimulation(options: {
   const berths = createInitialBerths();
   const channels = createInitialChannels();
   const weather = createWeatherForPreset(
-    mode === 'CHALLENGE' || mode === 'EMERGENCY' ? 'SEVERE' : 'DYNAMIC',
-    options.weatherCondition ?? (mode === 'EMERGENCY' ? 'RAIN' : undefined)
+    mode === 'CHALLENGE' ? 'SEVERE' : 'DYNAMIC',
+    options.weatherCondition
   );
 
-  // Build initial vessels:
-  // 1) Incoming vessel ready for VTS arrival sequence (MV Ocean Star)
+  // Incoming Vessel 1: MV Ocean Star — AI has ALREADY checked berth CT-01, generated & locked route, awaiting player approval!
+  const oceanStarRoute = {
+    id: 'rt-init-ocean-star',
+    vesselId: 'v-ocean-star',
+    direction: 'INBOUND' as const,
+    destinationLabel: 'CT-01 (North Container Terminal)',
+    channelId: 'CH-ALPHA',
+    waypoints: [
+      { id: 'wp-os-1', x: 1520, z: -100, label: 'PBS-1 Pilot', speedLimit: 10 },
+      { id: 'wp-os-2', x: 960, z: -85, label: 'Alpha Outer', speedLimit: 9 },
+      { id: 'wp-os-3', x: 420, z: -65, label: 'Breakwater Gate', speedLimit: 7 },
+      { id: 'wp-os-4', x: -320, z: -60, label: 'Turning Basin', speedLimit: 5 },
+      { id: 'wp-os-5', x: -950, z: -440, label: 'CT-01 Approach', speedLimit: 3.5 },
+      { id: 'wp-os-6', x: -1020, z: -620, label: 'Berth CT-01', speedLimit: 2.0 },
+    ],
+    status: 'AWAITING_APPROVAL' as const,
+    locked: true,
+    alternativeAttempt: 0,
+    totalDistanceNm: 1.62,
+    estimatedMinutes: 12,
+    conflicts: [],
+    safetyWarnings: ['Large container vessel (295m LOA): pilot & tugboat escort recommended.'],
+    safetyStatus: 'SAFE' as const,
+    reservedChannelIds: ['CH-ALPHA'],
+  };
+
+  // Reserve CT-01 & lock CH-ALPHA automatically as required by AI auto-locking
+  const ct01 = berths.find((b) => b.id === 'CT-01');
+  if (ct01) {
+    ct01.status = 'RESERVED';
+    ct01.currentVesselId = 'v-ocean-star';
+  }
+  channels[0].lockedByRouteId = oceanStarRoute.id;
+
   const oceanStar: Vessel = {
     ...VESSEL_TEMPLATES[0],
     id: 'v-ocean-star',
-    x: 1850,
-    z: -160,
+    x: 1780,
+    z: -140,
     heading: 270,
     cog: 270,
-    speed: 9.0,
-    targetSpeed: 4.0,
+    speed: 6.0,
+    targetSpeed: 0,
     targetCourse: null,
-    navStatus: 'APPROACHING',
+    navStatus: 'WAITING_AUTH',
     etaStr: formatSimTime(shiftStartSec + 420),
     requestedDepartureTime: '--:--',
-    arrivalAccepted: false,
-    arrivalRejected: false,
+    arrivalRequested: true,
     entryAuthorized: false,
     departureRequested: false,
-    departureApproved: false,
     departureAuthorized: false,
     cargoProgress: 0,
-    assignedBerthId: null,
-    assignedChannelId: null,
+    assignedBerthId: 'CT-01',
+    berthConfirmed: false,
+    assignedChannelId: 'CH-ALPHA',
     pilotId: null,
     pilotBoarded: false,
     tugboatIds: [],
-    route: null,
+    route: oceanStarRoute,
     currentWaypointIdx: 0,
     followingRoute: false,
     holdingPosition: false,
     emergency: 'NONE',
-    trail: [{ x: 2050, z: -160 }, { x: 1950, z: -160 }],
+    trail: [{ x: 1980, z: -140 }, { x: 1880, z: -140 }],
     actionHistory: [
-      { simTime: simTimeStr, text: 'Entered VTS Sector — Requesting arrival clearance for Container Terminal.' },
+      { simTime: simTimeStr, text: 'AI detected approach and reserved compatible berth CT-01.' },
+      { simTime: simTimeStr, text: 'AI automatically generated and locked inbound route via Channel Alpha. Awaiting player route approval.' },
     ],
   };
 
-  // 2) Second incoming vessel approaching outer anchorage (MT Atlantic Venture)
-  const atlanticVenture: Vessel = {
-    ...VESSEL_TEMPLATES[1],
-    id: 'v-atlantic-venture',
-    x: 1620,
-    z: -560,
-    heading: 245,
-    cog: 245,
-    speed: 6.5,
-    targetSpeed: 0,
-    targetCourse: null,
-    navStatus: 'APPROACHING',
-    etaStr: formatSimTime(shiftStartSec + 720),
-    requestedDepartureTime: '--:--',
-    arrivalAccepted: false,
-    arrivalRejected: false,
-    entryAuthorized: false,
-    departureRequested: false,
-    departureApproved: false,
-    departureAuthorized: false,
-    cargoProgress: 0,
-    assignedBerthId: null,
-    assignedChannelId: null,
-    pilotId: null,
-    pilotBoarded: false,
-    tugboatIds: [],
-    route: null,
-    currentWaypointIdx: 0,
-    followingRoute: false,
-    holdingPosition: false,
-    emergency: mode === 'EMERGENCY' ? 'ENGINE_FAILURE' : 'NONE',
-    trail: [{ x: 1780, z: -630 }],
-    actionHistory: [
-      {
-        simTime: simTimeStr,
-        text:
-          mode === 'EMERGENCY'
-            ? 'MAYDAY: Main engine propulsion failure near Outer Anchorage North!'
-            : 'Approaching Outer Anchorage North — Awaiting VTS arrival instructions.',
-      },
+  // Berthed Vessel finishing cargo -> AI generates & locks departure route for approval!
+  const nordicDepRoute = {
+    id: 'rt-init-nordic-dep',
+    vesselId: 'v-nordic-horizon',
+    direction: 'OUTBOUND' as const,
+    destinationLabel: 'Open Sea (Channel Bravo)',
+    channelId: 'CH-BRAVO',
+    waypoints: [
+      { id: 'wp-nh-1', x: -660, z: -440, label: 'Clear CT-02', speedLimit: 3.5 },
+      { id: 'wp-nh-2', x: -360, z: 75, label: 'Basin Outbound', speedLimit: 6 },
+      { id: 'wp-nh-3', x: 420, z: 75, label: 'Exit Gate', speedLimit: 8 },
+      { id: 'wp-nh-4', x: 1200, z: 85, label: 'Bravo Outer', speedLimit: 11 },
+      { id: 'wp-nh-5', x: 2250, z: 95, label: 'Open Sea', speedLimit: 14 },
     ],
+    status: 'AWAITING_APPROVAL' as const,
+    locked: true,
+    alternativeAttempt: 0,
+    totalDistanceNm: 1.68,
+    estimatedMinutes: 11,
+    conflicts: [],
+    safetyWarnings: ['Assign pilot prior to casting off from CT-02.'],
+    safetyStatus: 'SAFE' as const,
+    reservedChannelIds: ['CH-BRAVO'],
   };
+  channels[1].lockedByRouteId = nordicDepRoute.id;
 
-  // 3) Berthed container ship finishing cargo ops & ready to request departure (MV Nordic Horizon)
   const nordicHorizon: Vessel = {
     ...VESSEL_TEMPLATES[0],
     id: 'v-nordic-horizon',
@@ -822,32 +839,32 @@ export function createInitialSimulation(options: {
     targetCourse: null,
     navStatus: 'READY_DEPART',
     destination: 'Hamburg',
-    etaStr: 'BERTHEd',
+    etaStr: 'BERTHED',
     requestedDepartureTime: formatSimTime(shiftStartSec + 180),
-    arrivalAccepted: true,
-    arrivalRejected: false,
+    arrivalRequested: true,
     entryAuthorized: true,
     departureRequested: true,
-    departureApproved: false,
     departureAuthorized: false,
     cargoProgress: 100,
     assignedBerthId: 'CT-02',
+    berthConfirmed: true,
     assignedChannelId: 'CH-BRAVO',
     pilotId: null,
     pilotBoarded: false,
     tugboatIds: [],
-    route: null,
+    route: nordicDepRoute,
     currentWaypointIdx: 0,
     followingRoute: false,
     holdingPosition: true,
     emergency: 'NONE',
     trail: [],
     actionHistory: [
-      { simTime: simTimeStr, text: 'Cargo loading 100% complete at CT-02. Requesting departure clearance.' },
+      { simTime: simTimeStr, text: 'Cargo operations 100% complete at CT-02. Requested departure.' },
+      { simTime: simTimeStr, text: 'AI generated and locked outbound exit route via Channel Bravo. Awaiting route approval.' },
     ],
   };
 
-  // 4) Berthed bulk carrier mid-cargo ops (MV Iron Vanguard)
+  // Berthed bulk carrier mid-cargo ops
   const ironVanguard: Vessel = {
     ...VESSEL_TEMPLATES[4],
     id: 'v-iron-vanguard',
@@ -865,16 +882,15 @@ export function createInitialSimulation(options: {
     targetCourse: null,
     navStatus: 'CARGO_OPS',
     destination: 'Rotterdam',
-    etaStr: 'BERTHEd',
-    requestedDepartureTime: formatSimTime(shiftStartSec + 900),
-    arrivalAccepted: true,
-    arrivalRejected: false,
+    etaStr: 'BERTHED',
+    requestedDepartureTime: formatSimTime(shiftStartSec + 600),
+    arrivalRequested: true,
     entryAuthorized: true,
     departureRequested: false,
-    departureApproved: false,
     departureAuthorized: false,
-    cargoProgress: 74,
+    cargoProgress: 76,
     assignedBerthId: 'BK-02',
+    berthConfirmed: true,
     assignedChannelId: null,
     pilotId: null,
     pilotBoarded: false,
@@ -885,33 +901,8 @@ export function createInitialSimulation(options: {
     holdingPosition: true,
     emergency: 'NONE',
     trail: [],
-    actionHistory: [
-      { simTime: simTimeStr, text: 'Discharging iron ore at BK-02 (74% complete).' },
-    ],
+    actionHistory: [{ simTime: simTimeStr, text: 'Discharging iron ore at BK-02 (76% complete).' }],
   };
-
-  const emergencies =
-    mode === 'EMERGENCY'
-      ? [
-          {
-            id: 'emg-initial-1',
-            type: 'ENGINE_FAILURE' as const,
-            severity: 'CRITICAL' as const,
-            vesselId: 'v-atlantic-venture',
-            x: atlanticVenture.x,
-            z: atlanticVenture.z,
-            title: 'Main Propulsion Failure — MT Atlantic Venture',
-            description: 'Laden crude tanker drifting toward Channel Alpha approach. Dispatch Tug/Rescue & hold inbound traffic.',
-            active: true,
-            resolved: false,
-            rescueDispatched: false,
-            fireDispatched: false,
-            servicesNotified: false,
-            startedAtSimTime: simTimeStr,
-            elapsedActiveSec: 0,
-          },
-        ]
-      : [];
 
   return {
     portId: port.id,
@@ -927,9 +918,9 @@ export function createInitialSimulation(options: {
     simSpeed: 1,
     timeOfDayHours: (shiftStartSec / 3600) % 24,
     allTrafficStopped: false,
-    generalAlarmActive: mode === 'EMERGENCY',
+    generalAlarmActive: false,
     weather,
-    vessels: [oceanStar, atlanticVenture, nordicHorizon, ironVanguard],
+    vessels: [oceanStar, nordicHorizon, ironVanguard],
     pilots: createInitialPilots(),
     tugboats: createInitialTugboats(),
     pilotBoats: createInitialPilotBoats(),
@@ -939,7 +930,7 @@ export function createInitialSimulation(options: {
     buoys: createInitialBuoys(),
     restrictedZones: createInitialRestrictedZones(),
     anchorages: createInitialAnchorages(),
-    emergencies,
+    emergencies: [],
     cpaAlerts: [],
     radioHistory: [
       {
@@ -948,69 +939,81 @@ export function createInitialSimulation(options: {
         channel: port.workingChannel,
         sender: 'MV Ocean Star',
         recipient: port.vtsCallSign,
-        text: `${port.vtsCallSign}, this is MV Ocean Star, call sign V7OS4, approaching Sea Buoy Alpha. Requesting arrival clearance and berth assignment.`,
-        direction: 'RX',
+        role: 'SHIP_CAPTAIN',
+        text: `${port.vtsCallSign}, MV Ocean Star requesting permission to enter harbour.`,
       },
       {
         id: 'rad-init-2',
         simTime: simTimeStr,
         channel: port.workingChannel,
+        sender: port.vtsCallSign,
+        recipient: 'MV Ocean Star',
+        role: 'PORT_CONTROL',
+        text: `MV Ocean Star, ${port.vtsCallSign}. Your arrival request has been received. Entry route to berth CT-01 has been assigned and locked. Stand by for route approval.`,
+      },
+      {
+        id: 'rad-init-3',
+        simTime: simTimeStr,
+        channel: port.workingChannel,
         sender: 'MV Nordic Horizon',
         recipient: port.vtsCallSign,
-        text: `${port.vtsCallSign}, MV Nordic Horizon at berth CT-02. Cargo operations complete, requesting departure clearance via Channel Bravo.`,
-        direction: 'RX',
+        role: 'SHIP_CAPTAIN',
+        text: `${port.vtsCallSign}, MV Nordic Horizon at berth CT-02. Cargo complete, requesting departure clearance via Channel Bravo.`,
       },
-      ...(mode === 'EMERGENCY'
-        ? [
-            {
-              id: 'rad-init-emg',
-              simTime: simTimeStr,
-              channel: 16,
-              sender: 'MT Atlantic Venture',
-              recipient: 'All Stations / Port Control',
-              text: `PAN-PAN, PAN-PAN, ${port.vtsCallSign}, MT Atlantic Venture reporting complete main engine blackout near Outer Anchorage North. Request tug assistance immediately!`,
-              direction: 'RX' as const,
-            },
-          ]
-        : []),
     ],
     logbook: [
       {
         id: 'log-init-1',
         simTime: simTimeStr,
+        shipName: 'SYSTEM',
         category: 'SYSTEM',
-        title: `${shift} Shift Commenced — ${port.name}`,
-        details: `Mode: ${mode} | Difficulty: ${difficulty} | Weather: ${weather.condition}, Wind ${weather.windSpeedKnots} kt.`,
+        action: `${shift} Watch Commenced (${mode})`,
+        status: 'ACTIVE',
+        result: `${port.name} · Weather: ${weather.condition}`,
         severity: 'INFO',
       },
       {
         id: 'log-init-2',
         simTime: simTimeStr,
-        category: 'ARRIVAL',
-        title: 'Arrival Request: MV Ocean Star',
-        details: 'Container vessel (LOA 295m, Draft 13.4m) requesting entry to Container Terminal.',
+        shipName: 'MV Ocean Star',
+        category: 'ROUTE',
+        action: 'AI Generated & Locked Entry Route',
+        status: 'AWAITING APPROVAL',
+        result: 'Berth CT-01 reserved · Channel Alpha locked',
         severity: 'INFO',
       },
       {
         id: 'log-init-3',
         simTime: simTimeStr,
+        shipName: 'MV Nordic Horizon',
         category: 'DEPARTURE',
-        title: 'Departure Request: MV Nordic Horizon',
-        details: 'Vessel at CT-02 completed cargo operations. Awaiting departure approval and exit route lock.',
+        action: 'AI Generated & Locked Exit Route',
+        status: 'AWAITING APPROVAL',
+        result: 'Departure from CT-02 via Channel Bravo',
         severity: 'INFO',
       },
     ],
+    notifications: [
+      {
+        id: 'notif-init-1',
+        simTime: simTimeStr,
+        code: 'NEW ROUTE AWAITING APPROVAL',
+        message: 'MV Ocean Star (Inbound → CT-01) & MV Nordic Horizon (Outbound → Sea) await route review.',
+        severity: 'INFO',
+        vesselId: 'v-ocean-star',
+      },
+    ],
     career: {
-      rank: 'Junior VTS Operator',
+      rank: 'Junior Harbour Officer',
       score: 100,
       arrivalsCompleted: 0,
       departuresCompleted: 0,
+      routesApproved: 0,
+      routesRejected: 0,
       emergenciesResolved: 0,
-      safetyViolations: 0,
     },
-    trainingStep: 0,
     selectedShipId: 'v-ocean-star',
-    nextTrafficSpawnInSec: mode === 'CHALLENGE' ? 75 : 150,
-    nextEmergencyInSec: mode === 'CHALLENGE' ? 140 : mode === 'EMERGENCY' ? 90 : 320,
+    nextTrafficSpawnInSec: mode === 'CHALLENGE' ? 65 : 130,
+    nextEmergencyInSec: mode === 'CHALLENGE' ? 110 : 280,
   };
 }

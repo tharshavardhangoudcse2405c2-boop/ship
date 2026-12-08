@@ -3,10 +3,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  BerthStatus,
   CameraPreset,
   CctvStationId,
   GameSettings,
   IalaSignalState,
+  RouteStatus,
   SimulationState,
   Vessel,
 } from '../simulation/types';
@@ -26,24 +28,59 @@ interface Harbour3DProps {
   isMenuBackdrop?: boolean;
 }
 
-const CCTV_POSITIONS: Record<CctvStationId, { pos: [number, number, number]; look: [number, number, number] }> = {
+const CCTV_POSITIONS: Record<
+  CctvStationId,
+  { pos: [number, number, number]; look: [number, number, number] }
+> = {
   MAIN_ENTRANCE: { pos: [410, 48, -230], look: [620, 6, 40] },
-  OUTER_HARBOUR: { pos: [380, 65, 220], look: [1300, 5, 0] },
   CONTAINER_TERMINAL: { pos: [-520, 75, -360], look: [-950, 10, -600] },
-  TANKER_TERMINAL: { pos: [-350, 70, -400], look: [40, 10, -680] },
-  PASSENGER_TERMINAL: { pos: [-450, 60, 350], look: [-850, 12, 650] },
-  BERTH_AREA: { pos: [-920, 80, 50], look: [-1250, 8, 50] },
+  OIL_TERMINAL: { pos: [-350, 70, -400], look: [40, 10, -680] },
+  BERTHS: { pos: [-920, 80, 50], look: [-1250, 8, 50] },
+  NAVIGATION_CHANNELS: { pos: [380, 85, 220], look: [1200, 5, 0] },
   ANCHORAGE: { pos: [800, 90, -320], look: [1480, 4, -680] },
   TUGBOAT_STATION: { pos: [-160, 45, 220], look: [-280, 4, 350] },
 };
 
-const CAMERA_PRESET_VIEWS: Record<Exclude<CameraPreset, 'FREE' | 'SHIP_FOLLOW'>, { pos: [number, number, number]; target: [number, number, number] }> = {
+const CAMERA_PRESET_VIEWS: Record<
+  Exclude<CameraPreset, 'FREE' | 'SHIP_FOLLOW'>,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
   OVERVIEW: { pos: [700, 720, 1150], target: [-150, 0, -40] },
   TOWER: { pos: [-380, 92, 260], target: [420, 8, -20] },
   CONTAINER_TERMINAL: { pos: [-560, 180, -180], target: [-920, 10, -580] },
   TANKER_TERMINAL: { pos: [-260, 190, -240], target: [20, 10, -680] },
   BERTH_CLOSEUP: { pos: [-820, 110, 160], target: [-1260, 8, 40] },
 };
+
+function getRoute3dColor(status: RouteStatus): string {
+  switch (status) {
+    case 'AWAITING_APPROVAL':
+      return '#3B82F6';
+    case 'APPROVED':
+      return '#22C55E';
+    case 'WARNING_REVIEW':
+      return '#FACC15';
+    case 'REJECTED':
+      return '#EF4444';
+    case 'CANCELLED':
+    default:
+      return '#64748B';
+  }
+}
+
+function getBerth3dColor(status: BerthStatus): string {
+  switch (status) {
+    case 'AVAILABLE':
+      return '#22C55E';
+    case 'OCCUPIED':
+      return '#EF4444';
+    case 'RESERVED':
+      return '#FACC15';
+    case 'MAINTENANCE':
+    default:
+      return '#64748B';
+  }
+}
 
 // Reusable scratch math objects (Zero GC in render loop)
 const _v1 = new THREE.Vector3();
@@ -77,9 +114,9 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
     metalness: 0.8,
   });
 
-  // 1. Primary Hull (Extruded pointed bow along -Z)
+  // 1. Primary Hull (Bow along -Z)
   const hullShape = new THREE.Shape();
-  hullShape.moveTo(0, -L * 0.52); // Bow tip (-Z in local after rotation)
+  hullShape.moveTo(0, -L * 0.52);
   hullShape.lineTo(W * 0.48, -L * 0.22);
   hullShape.lineTo(W * 0.5, L * 0.45);
   hullShape.lineTo(W * 0.36, L * 0.5);
@@ -102,7 +139,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   hullMesh.receiveShadow = true;
   group.add(hullMesh);
 
-  // 2. Main Deck Plate
+  // 2. Deck Plate
   const deckGeo = new THREE.BoxGeometry(W * 0.84, 0.8, L * 0.75);
   const deckMesh = new THREE.Mesh(deckGeo, deckMat);
   deckMesh.position.set(0, H * 0.72, L * 0.04);
@@ -118,7 +155,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   bridgeMesh.castShadow = true;
   group.add(bridgeMesh);
 
-  // Bridge glass strip
+  // Bridge Windows
   const glassGeo = new THREE.BoxGeometry(W * 0.82, bridgeH * 0.18, bridgeL * 0.88);
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#0F172A',
@@ -131,14 +168,14 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   glassMesh.position.set(0, H * 0.72 + bridgeH * 0.82, bridgeZ - bridgeL * 0.05);
   group.add(glassMesh);
 
-  // 4. Funnel / Smokestack
+  // 4. Funnel
   const funnelGeo = new THREE.CylinderGeometry(W * 0.11, W * 0.14, H * 0.9, 10);
   const funnelMat = new THREE.MeshStandardMaterial({ color: '#EA580C', roughness: 0.5, metalness: 0.3 });
   const funnel = new THREE.Mesh(funnelGeo, funnelMat);
   funnel.position.set(0, H * 0.72 + bridgeH + H * 0.35, bridgeZ + bridgeL * 0.25);
   group.add(funnel);
 
-  // 5. Cargo Type Specific Superstructures (Containers / LNG Spheres / Bulk Hatches)
+  // 5. Vessel Type Cargo Superstructure
   if (vessel.type === 'CONTAINER') {
     const colors = ['#0284C7', '#DC2626', '#D97706', '#059669', '#475569'];
     for (let row = 0; row < 4; row++) {
@@ -172,7 +209,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
     }
   }
 
-  // 6. Navigation Lights (Port Red on -X, Starboard Green on +X, Masthead White)
+  // 6. Navigation Lights
   const portLight = new THREE.Mesh(
     new THREE.SphereGeometry(1.1, 8, 8),
     new THREE.MeshBasicMaterial({ color: '#EF4444' })
@@ -194,7 +231,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   mastLight.position.set(0, H * 0.72 + bridgeH + H * 0.95, bridgeZ);
   group.add(mastLight);
 
-  // 7. Wake Mesh behind stern
+  // 7. Wake
   const wakeGeo = new THREE.PlaneGeometry(W * 1.1, L * 0.9);
   wakeGeo.rotateX(-Math.PI / 2);
   const wakeMat = new THREE.MeshBasicMaterial({
@@ -208,7 +245,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   wake.name = 'wake';
   group.add(wake);
 
-  // 8. Selection Halo Ring
+  // 8. Selection Ring
   const ringGeo = new THREE.RingGeometry(L * 0.58, L * 0.64, 32);
   ringGeo.rotateX(-Math.PI / 2);
   const ringMat = new THREE.MeshBasicMaterial({
@@ -223,7 +260,7 @@ function buildProceduralShipGroup(vessel: Vessel): THREE.Group {
   ring.name = 'selRing';
   group.add(ring);
 
-  // Invisible simplified raycast collider
+  // Invisible raycast hitbox
   const hitGeo = new THREE.BoxGeometry(W * 1.6, H * 3.2, L * 1.2);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
   const hitMesh = new THREE.Mesh(hitGeo, hitMat);
@@ -326,7 +363,11 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, 2) * propsRef.current.settings.graphics.resolutionScale
+    );
     renderer.shadowMap.enabled = !isSoftwareGl && propsRef.current.settings.graphics.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
@@ -389,8 +430,8 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     rimLight.position.set(-1000, 400, -900);
     scene.add(rimLight);
 
-    // Animated Water Surface with onBeforeCompile wave displacement
-    const waterUniforms = { uTime: { value: 0 } };
+    // Animated Water Surface
+    const waterUniforms = { uTime: { value: 0 }, uAmp: { value: 1.0 } };
     const waterGeo = new THREE.PlaneGeometry(6800, 5200, 72, 56);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = new THREE.MeshStandardMaterial({
@@ -400,14 +441,15 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     });
     waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = waterUniforms.uTime;
+      shader.uniforms.uAmp = waterUniforms.uAmp;
       shader.vertexShader =
-        `uniform float uTime;\n` +
+        `uniform float uTime;\nuniform float uAmp;\n` +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `
           #include <begin_vertex>
-          float w1 = sin(transformed.x * 0.02 + uTime * 1.4) * cos(transformed.z * 0.018 + uTime * 1.1) * 1.4;
-          float w2 = sin(transformed.x * 0.045 - uTime * 2.1 + transformed.z * 0.03) * 0.65;
+          float w1 = sin(transformed.x * 0.02 + uTime * 1.4) * cos(transformed.z * 0.018 + uTime * 1.1) * 1.4 * uAmp;
+          float w2 = sin(transformed.x * 0.045 - uTime * 2.1 + transformed.z * 0.03) * 0.65 * uAmp;
           transformed.y += w1 + w2;
           `
         );
@@ -429,13 +471,11 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
       return m;
     };
 
-    // Mainland Terminal Quays
     addBox(1200, 14, 2800, -1880, 5, 0, concreteMat);
-    addBox(750, 14, 780, -860, 5, -1010, concreteMat); // North Container Quay
-    addBox(1520, 14, 760, -420, 5, 1020, concreteMat); // South Pax/RoRo/Shipyard Quay
-    addBox(820, 14, 720, 20, 5, -1050, concreteMat); // North Energy Peninsula (Oil/LNG)
+    addBox(750, 14, 780, -860, 5, -1010, concreteMat);
+    addBox(1520, 14, 760, -420, 5, 1020, concreteMat);
+    addBox(820, 14, 720, 20, 5, -1050, concreteMat);
 
-    // North & South Breakwaters
     const bwNorth = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 980), darkRockMat);
     bwNorth.position.set(210, 6, -640);
     bwNorth.rotation.y = -0.46;
@@ -448,16 +488,25 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     bwSouth.receiveShadow = true;
     scene.add(bwSouth);
 
-    // Entrance Lighthouses & IALA 3-Light Port Signal Gantry
+    // Lighthouses
     const buildLighthouse = (x: number, z: number, color: string) => {
       const g = new THREE.Group();
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(7, 10, 32, 10), new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.5 }));
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(7, 10, 32, 10),
+        new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.5 })
+      );
       base.position.y = 16;
       g.add(base);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 8, 10), new THREE.MeshStandardMaterial({ color, roughness: 0.4 }));
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(7.6, 7.6, 8, 10),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.4 })
+      );
       band.position.y = 22;
       g.add(band);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 10), new THREE.MeshBasicMaterial({ color }));
+      const lamp = new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 10, 10),
+        new THREE.MeshBasicMaterial({ color })
+      );
       lamp.position.y = 35;
       g.add(lamp);
       g.position.set(x, 8, z);
@@ -466,7 +515,7 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     buildLighthouse(420, -210, '#22C55E');
     buildLighthouse(420, 210, '#EF4444');
 
-    // IALA Port Traffic Signal Mast (3 vertical lamps at Harbour Entrance)
+    // IALA Signal Mast
     const signalMastGroup = new THREE.Group();
     signalMastGroup.position.set(420, 12, -245);
     const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(2, 2.8, 52, 8), darkRockMat);
@@ -484,33 +533,53 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     }
     scene.add(signalMastGroup);
 
-    // Port Control Tower (Composite 5-Part)
+    // Port Control Tower
     const towerGroup = new THREE.Group();
     towerGroup.position.set(-380, 12, 260);
     const tBase = new THREE.Mesh(new THREE.BoxGeometry(36, 18, 36), concreteMat);
     tBase.position.y = 9;
     towerGroup.add(tBase);
-    const tShaft = new THREE.Mesh(new THREE.CylinderGeometry(8, 11, 56, 12), new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.5 }));
+    const tShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(8, 11, 56, 12),
+      new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.5 })
+    );
     tShaft.position.y = 42;
     tShaft.castShadow = true;
     towerGroup.add(tShaft);
-    const tCab = new THREE.Mesh(new THREE.CylinderGeometry(17, 13, 12, 8), new THREE.MeshStandardMaterial({ color: '#0F172A', emissive: '#38BDF8', emissiveIntensity: 0.3, roughness: 0.15, metalness: 0.8 }));
+    const tCab = new THREE.Mesh(
+      new THREE.CylinderGeometry(17, 13, 12, 8),
+      new THREE.MeshStandardMaterial({
+        color: '#0F172A',
+        emissive: '#38BDF8',
+        emissiveIntensity: 0.3,
+        roughness: 0.15,
+        metalness: 0.8,
+      })
+    );
     tCab.position.y = 74;
     towerGroup.add(tCab);
     const tRoof = new THREE.Mesh(new THREE.CylinderGeometry(19, 18, 4, 8), darkRockMat);
     tRoof.position.y = 82;
     towerGroup.add(tRoof);
-    const tRadar = new THREE.Mesh(new THREE.BoxGeometry(16, 2.5, 2.5), new THREE.MeshStandardMaterial({ color: '#F8FAFC', metalness: 0.6 }));
+    const tRadar = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 2.5, 2.5),
+      new THREE.MeshStandardMaterial({ color: '#F8FAFC', metalness: 0.6 })
+    );
     tRadar.position.y = 87;
     towerGroup.add(tRadar);
     scene.add(towerGroup);
 
-    // Container Gantry Cranes (North Container Terminal)
+    // Gantry Cranes
     const craneMat = new THREE.MeshStandardMaterial({ color: '#DC2626', roughness: 0.45, metalness: 0.35 });
     const buildGantryCrane = (x: number, z: number) => {
       const g = new THREE.Group();
       const legGeo = new THREE.BoxGeometry(4, 54, 4);
-      [[-12, -10], [12, -10], [-12, 10], [12, 10]].forEach(([lx, lz]) => {
+      [
+        [-12, -10],
+        [12, -10],
+        [-12, 10],
+        [12, 10],
+      ].forEach(([lx, lz]) => {
         const leg = new THREE.Mesh(legGeo, craneMat);
         leg.position.set(lx, 27, lz);
         leg.castShadow = true;
@@ -528,13 +597,19 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     };
     [-1080, -960, -760, -640].forEach((cx) => buildGantryCrane(cx, -650));
 
-    // Instanced Containers in Container Yard (>20 identical items -> InstancedMesh!)
+    // Instanced Containers
     const contGeo = new THREE.BoxGeometry(22, 9, 9);
     const contMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 });
     const contCount = 96;
     const contInst = new THREE.InstancedMesh(contGeo, contMat, contCount);
     const dummy = new THREE.Object3D();
-    const cPalette = [new THREE.Color('#0284C7'), new THREE.Color('#DC2626'), new THREE.Color('#D97706'), new THREE.Color('#059669'), new THREE.Color('#475569')];
+    const cPalette = [
+      new THREE.Color('#0284C7'),
+      new THREE.Color('#DC2626'),
+      new THREE.Color('#D97706'),
+      new THREE.Color('#059669'),
+      new THREE.Color('#475569'),
+    ];
     let idx = 0;
     for (let row = 0; row < 12; row++) {
       for (let col = 0; col < 4; col++) {
@@ -554,7 +629,7 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     contInst.receiveShadow = true;
     scene.add(contInst);
 
-    // Oil & LNG Storage Tanks on North Energy Peninsula
+    // Oil & LNG Tanks
     const tankMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.35, metalness: 0.3 });
     for (let i = 0; i < 4; i++) {
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 30, 18), tankMat);
@@ -569,13 +644,29 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
       scene.add(lngSphere);
     }
 
+    // Berth Status Markers in 3D Scene (Green Available, Red Occupied, Yellow Reserved, Grey Maintenance)
+    const berthMarkers = new Map<string, THREE.Mesh>();
+    for (const b of simRef.current.berths) {
+      const marker = new THREE.Mesh(
+        new THREE.BoxGeometry(36, 3.2, 10),
+        new THREE.MeshBasicMaterial({ color: getBerth3dColor(b.status) })
+      );
+      marker.position.set(b.x, 14, b.z);
+      marker.rotation.y = -THREE.MathUtils.degToRad(b.heading);
+      scene.add(marker);
+      berthMarkers.set(b.id, marker);
+    }
+
     // Navigation Buoys
     const buoyMeshes = new Map<string, THREE.Mesh>();
     for (const b of simRef.current.buoys) {
       const bg = new THREE.Group();
       const body = new THREE.Mesh(
         new THREE.CylinderGeometry(2.5, 4.2, 10, 8),
-        new THREE.MeshStandardMaterial({ color: b.kind === 'PORT' ? '#DC2626' : b.kind === 'STARBOARD' ? '#16A34A' : '#EAB308', roughness: 0.45 })
+        new THREE.MeshStandardMaterial({
+          color: b.kind === 'PORT' ? '#DC2626' : b.kind === 'STARBOARD' ? '#16A34A' : '#EAB308',
+          roughness: 0.45,
+        })
       );
       body.position.y = 4;
       bg.add(body);
@@ -604,6 +695,12 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
     const rainPoints = new THREE.Points(rainGeo, rainMat);
     rainPoints.visible = false;
     scene.add(rainPoints);
+
+    // 3D Routes Container & Cache
+    const routeGroupMap = new Map<
+      string,
+      { signature: string; group: THREE.Group; lineMat: THREE.LineBasicMaterial }
+    >();
 
     // Dynamic Vessel & Aux Unit Maps
     const shipGroups = new Map<string, THREE.Group>();
@@ -688,12 +785,23 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
       const p = propsRef.current;
 
       waterUniforms.uTime.value = elapsed;
+      waterUniforms.uAmp.value =
+        state.weather.condition === 'STORM' || state.weather.condition === 'STRONG_WINDS'
+          ? 2.2
+          : state.weather.condition === 'HEAVY_RAIN'
+          ? 1.5
+          : 1.0;
       tRadar.rotation.y += dt * 1.4;
 
-      // Day / Night & Weather Lighting
+      // Day / Night & Weather Lighting (including CLOUDY and STORM)
       const hr = state.timeOfDayHours;
       const isNight = hr < 5.5 || hr > 19.5;
       const isDusk = (hr >= 5.5 && hr < 7.5) || (hr >= 17.5 && hr <= 19.5);
+      const isCloudyOrStorm =
+        state.weather.condition === 'CLOUDY' ||
+        state.weather.condition === 'STORM' ||
+        state.weather.condition === 'HEAVY_RAIN';
+
       if (isNight) {
         skyColor.set('#040914');
         sunLight.intensity = 0.28;
@@ -704,6 +812,17 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
         sunLight.intensity = 1.05;
         sunLight.color.set('#FDBA74');
         hemiLight.intensity = 0.55;
+      } else if (state.weather.condition === 'STORM') {
+        skyColor.set('#0B1524');
+        const lightning = Math.sin(elapsed * 19.7) > 0.992 ? 2.4 : 0.6;
+        sunLight.intensity = lightning;
+        sunLight.color.set('#CBD5E1');
+        hemiLight.intensity = 0.45;
+      } else if (isCloudyOrStorm) {
+        skyColor.set('#162B44');
+        sunLight.intensity = 0.95;
+        sunLight.color.set('#E2E8F0');
+        hemiLight.intensity = 0.65;
       } else {
         skyColor.set('#0F2942');
         sunLight.intensity = 1.65;
@@ -725,27 +844,34 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
       (scene.fog as THREE.FogExp2).color.copy(skyColor);
       (scene.fog as THREE.FogExp2).density = fogDensity;
 
-      // Rain / Thunderstorm effect
+      // Rain / Storm Particles
       const isRaining =
         state.weather.condition === 'RAIN' ||
         state.weather.condition === 'HEAVY_RAIN' ||
-        state.weather.condition === 'THUNDERSTORM';
+        state.weather.condition === 'STORM';
       rainPoints.visible = isRaining;
       if (isRaining) {
         const arr = rainGeo.attributes.position.array as Float32Array;
         for (let i = 0; i < rainCount; i++) {
-          arr[i * 3 + 1] -= dt * 280;
+          arr[i * 3 + 1] -= dt * (state.weather.condition === 'STORM' ? 380 : 280);
           if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 480;
         }
         rainGeo.attributes.position.needsUpdate = true;
+      }
+
+      // Sync Berth Status Beacons
+      for (const b of state.berths) {
+        const m = berthMarkers.get(b.id);
+        if (m) {
+          (m.material as THREE.MeshBasicMaterial).color.set(getBerth3dColor(b.status));
+        }
       }
 
       // Flashing Buoys & IALA Entrance Signal
       for (const b of state.buoys) {
         const mesh = buoyMeshes.get(b.id);
         if (mesh) {
-          const on = (elapsed % b.flashPeriodSec) < 0.65;
-          mesh.visible = on;
+          mesh.visible = elapsed % b.flashPeriodSec < 0.65;
         }
       }
       const alphaCh = state.channels.find((c) => c.id === 'CH-ALPHA');
@@ -754,6 +880,57 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
           state.generalAlarmActive ? 'SERIOUS_EMERGENCY' : alphaCh.signalState,
           elapsed
         );
+      }
+
+      // Sync 3D AI Routes (Blue/Green/Yellow/Red/Grey matching 2D Radar)
+      const activeRouteVesselIds = new Set<string>();
+      if (!p.isMenuBackdrop) {
+        for (const v of state.vessels) {
+          if (v.navStatus === 'DEPARTED' || !v.route || v.route.waypoints.length === 0) continue;
+          activeRouteVesselIds.add(v.id);
+          const colorHex = getRoute3dColor(v.route.status);
+          const sig = `${v.route.id}:${v.route.status}:${v.route.waypoints.length}:${v.id === p.selectedShipId}`;
+          const existing = routeGroupMap.get(v.id);
+          if (!existing || existing.signature !== sig) {
+            if (existing) {
+              scene.remove(existing.group);
+              existing.group.traverse((obj) => {
+                if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+              });
+              existing.lineMat.dispose();
+            }
+            const rg = new THREE.Group();
+            const pts = [
+              new THREE.Vector3(v.x, 5, v.z),
+              ...v.route.waypoints.map((wp) => new THREE.Vector3(wp.x, 5, wp.z)),
+            ];
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+            const lineMat = new THREE.LineBasicMaterial({
+              color: colorHex,
+              transparent: true,
+              opacity: v.id === p.selectedShipId ? 0.95 : 0.6,
+            });
+            const line = new THREE.Line(lineGeo, lineMat);
+            rg.add(line);
+
+            const wpGeo = new THREE.SphereGeometry(v.id === p.selectedShipId ? 7.5 : 5, 10, 10);
+            const wpMat = new THREE.MeshBasicMaterial({ color: colorHex });
+            for (const wp of v.route.waypoints) {
+              const dot = new THREE.Mesh(wpGeo, wpMat);
+              dot.position.set(wp.x, 6, wp.z);
+              rg.add(dot);
+            }
+            scene.add(rg);
+            routeGroupMap.set(v.id, { signature: sig, group: rg, lineMat });
+          }
+        }
+      }
+      for (const [vid, item] of routeGroupMap.entries()) {
+        if (!activeRouteVesselIds.has(vid)) {
+          scene.remove(item.group);
+          item.lineMat.dispose();
+          routeGroupMap.delete(vid);
+        }
       }
 
       // Sync Ships
@@ -786,7 +963,7 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
         }
       }
 
-      // Sync Tugboats, Pilot Boats, Service Boats
+      // Sync Aux Units
       const syncAux = (
         list: Array<{ id: string; x: number; z: number; heading: number }>,
         map: Map<string, THREE.Group>,
@@ -884,7 +1061,7 @@ export const Harbour3D: React.FC<Harbour3DProps> = ({
         controls.update();
       }
 
-      // Live CCTV Secondary Preview Canvas Copy (at 5 fps using shared WebGL scene)
+      // Live CCTV Secondary Preview Canvas Copy
       const cctvCanvas = p.cctvPreviewCanvasRef?.current;
       if (cctvCanvas && now - lastCctvRenderTime > 200 && !p.isMenuBackdrop) {
         lastCctvRenderTime = now;

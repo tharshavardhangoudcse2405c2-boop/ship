@@ -1,6 +1,6 @@
 {
   "name": "Port Control Simulator",
-  "description": "Professional maritime Vessel Traffic Service (VTS) port control simulator featuring synchronized 2D ARPA radar, 3D harbour visualization, manual route locking, pilot and tugboat dispatch, and voice-activated AI VHF radio communications.",
-  "requestFramePermissions": ["microphone"],
+  "description": "Professional maritime Vessel Traffic Service (VTS) port control simulator featuring automatic AI route generation and locking, manual route approval and movement authorization, synchronized 2D radar and 3D harbour views, and automatic AI-to-AI VHF radio communications.",
+  "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

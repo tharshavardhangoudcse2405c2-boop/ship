@@ -1,8 +1,8 @@
 import { GameSettings, SimulationState } from './types';
 import { DEFAULT_SETTINGS } from './portData';
 
-const SAVE_PREFIX = 'pcs_save_slot_';
-const SETTINGS_KEY = 'pcs_settings_v1';
+const SAVE_PREFIX = 'pcs_v2_save_';
+const SETTINGS_KEY = 'pcs_v2_settings';
 
 export interface SaveSlotMeta {
   slotId: string;
@@ -31,7 +31,7 @@ export function saveGameToSlot(slotId: string, label: string, state: SimulationS
       state,
     };
     localStorage.setItem(`${SAVE_PREFIX}${slotId}`, JSON.stringify(payload));
-    localStorage.setItem('pcs_last_slot', slotId);
+    localStorage.setItem('pcs_v2_last_slot', slotId);
   } catch (err) {
     console.error('Failed to save simulation:', err);
   }
@@ -67,7 +67,7 @@ export function listSaveSlots(): SaveSlotMeta[] {
 
 export function loadLastSave(): SimulationState | null {
   try {
-    const last = localStorage.getItem('pcs_last_slot');
+    const last = localStorage.getItem('pcs_v2_last_slot');
     if (last) {
       const s = loadGameFromSlot(last);
       if (s) return s;
@@ -90,12 +90,12 @@ export function loadSettings(): GameSettings {
     return {
       graphics: { ...DEFAULT_SETTINGS.graphics, ...parsed.graphics },
       audio: { ...DEFAULT_SETTINGS.audio, ...parsed.audio },
+      radio: { ...DEFAULT_SETTINGS.radio, ...parsed.radio },
       controls: {
         ...DEFAULT_SETTINGS.controls,
         ...parsed.controls,
         shortcuts: { ...DEFAULT_SETTINGS.controls.shortcuts, ...parsed.controls?.shortcuts },
       },
-      radio: { ...DEFAULT_SETTINGS.radio, ...parsed.radio },
       gameplay: { ...DEFAULT_SETTINGS.gameplay, ...parsed.gameplay },
     };
   } catch {

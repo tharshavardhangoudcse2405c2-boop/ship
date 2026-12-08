@@ -1,14 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Anchor,
   Award,
   BookOpen,
   Compass,
+  Lock,
   Play,
   RotateCcw,
   Settings as SettingsIcon,
-  ShieldAlert,
-  Sliders,
   Zap,
 } from 'lucide-react';
 import {
@@ -24,6 +22,7 @@ import { listSaveSlots } from '../simulation/saveLoad';
 
 interface MainMenuProps {
   settings: GameSettings;
+  careerPoints: number;
   onStartNewGame: (opts: {
     portId: string;
     mode: GameMode;
@@ -33,41 +32,61 @@ interface MainMenuProps {
   }) => void;
   onContinueGame: () => void;
   onOpenSettings: () => void;
-  onOpenScenarioEditor: () => void;
   onOpenCredits: () => void;
   onExitInfo: () => void;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
   settings,
+  careerPoints,
   onStartNewGame,
   onContinueGame,
   onOpenSettings,
-  onOpenScenarioEditor,
   onOpenCredits,
   onExitInfo,
 }) => {
-  const [portId, setPortId] = useState(PORTS[0].id);
+  const [portId, setPortId] = useState(PORTS[1].id);
   const [shift, setShift] = useState<ShiftType>('MORNING');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(settings.gameplay.difficulty);
   const [weather, setWeather] = useState<WeatherCondition>('CLEAR');
-  const [selectedMode, setSelectedMode] = useState<GameMode>('FREE');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('TUTORIAL');
 
   const menuSimRef = useRef(
-    createInitialSimulation({ portId: 'meridian', mode: 'FREE', shift: 'MORNING' })
+    createInitialSimulation({ portId: 'meridian', mode: 'FREE_PLAY', shift: 'MORNING' })
   );
 
   const hasSavedGame = useMemo(() => listSaveSlots().length > 0, []);
-  const activePort = PORTS.find((p) => p.id === portId) ?? PORTS[0];
+  const activePort = PORTS.find((p) => p.id === portId) ?? PORTS[1];
 
   const modeButtons: Array<{ mode: GameMode; label: string; desc: string; icon: React.ReactNode }> = [
-    { mode: 'CAREER', label: 'CAREER MODE', desc: 'Progress from Junior VTS Operator to Chief Officer', icon: <Award className="w-4 h-4 text-amber-400" /> },
-    { mode: 'FREE', label: 'FREE CONTROL MODE', desc: 'Open port operations without shift time pressure', icon: <Compass className="w-4 h-4 text-sky-400" /> },
-    { mode: 'TRAINING', label: 'TRAINING MODE', desc: 'Guided VTS arrival, routing, and departure certification', icon: <BookOpen className="w-4 h-4 text-emerald-400" /> },
-    { mode: 'REALISTIC_SHIFT', label: 'REALISTIC SHIFT MODE', desc: '8-hour scheduled commercial manifest & handover', icon: <Anchor className="w-4 h-4 text-cyan-400" /> },
-    { mode: 'CHALLENGE', label: 'CHALLENGE MODE', desc: 'High traffic density and deteriorating sea conditions', icon: <Zap className="w-4 h-4 text-orange-400" /> },
-    { mode: 'EMERGENCY', label: 'EMERGENCY MODE', desc: 'Immediate maritime casualty and SAR coordination', icon: <ShieldAlert className="w-4 h-4 text-red-400" /> },
+    {
+      mode: 'TUTORIAL',
+      label: 'TUTORIAL MODE',
+      desc: 'Step-by-step guided watch: review AI route, approve, assign pilot/tug, and authorize entry',
+      icon: <BookOpen className="w-4 h-4 text-emerald-400" />,
+    },
+    {
+      mode: 'FREE_PLAY',
+      label: 'FREE PLAY',
+      desc: 'Open commercial port operations with full control over all unlocked and sandbox harbours',
+      icon: <Compass className="w-4 h-4 text-sky-400" />,
+    },
+    {
+      mode: 'CAREER',
+      label: 'CAREER MODE',
+      desc: 'Earn Career Points from safe approvals & berthings to unlock Europort Delta Gateway (250 pts)',
+      icon: <Award className="w-4 h-4 text-amber-400" />,
+    },
+    {
+      mode: 'CHALLENGE',
+      label: 'CHALLENGE MODE',
+      desc: 'Dense multi-ship traffic, severe sea conditions, and dynamic harbour emergencies',
+      icon: <Zap className="w-4 h-4 text-orange-400" />,
+    },
   ];
+
+  const isPortLocked = (p: (typeof PORTS)[number]) =>
+    selectedMode === 'CAREER' && careerPoints < p.unlockScore;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#040914]">
@@ -88,7 +107,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       </div>
 
       {/* Measured Contrast Scrim */}
-      <div className="absolute inset-0 bg-gradient-to-r from-[#040914]/95 via-[#060E1F]/80 to-[#040914]/55" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#040914]/95 via-[#060E1F]/84 to-[#040914]/60" />
 
       {/* Main Menu Layout */}
       <div className="relative z-10 h-full max-w-[1380px] mx-auto px-8 py-8 flex flex-col justify-between">
@@ -101,26 +120,31 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <h1 className="font-display text-5xl font-bold tracking-tight text-white">
               PORT CONTROL SIMULATOR
             </h1>
-            <p className="text-sm text-slate-300 mt-1 max-w-xl">
-              Command radar surveillance, route locking, pilotage, tugboat dispatch, and live voice VHF bridge communications.
+            <p className="text-sm text-slate-300 mt-1 max-w-2xl">
+              Review AI-assigned locked routes, approve or reject movements, manage berths, signals, pilots, tugboats, and listen to autonomous AI maritime VHF radio.
             </p>
+          </div>
+          <div className="px-3 py-2 bg-[#091224]/90 border border-slate-700/80 rounded text-right font-mono-tabular">
+            <div className="text-[10px] text-slate-400 uppercase">Career Score</div>
+            <div className="text-lg font-bold text-amber-300">{careerPoints} PTS</div>
           </div>
         </div>
 
         {/* Center Split: Mode Selection + Port Configuration */}
         <div className="grid grid-cols-12 gap-8 items-stretch my-auto py-4">
-          {/* Left Column: Primary Navigation & Game Modes */}
-          <div className="col-span-5 flex flex-col gap-2">
-            <div className="flex gap-2 mb-2">
+          {/* Left Column: Game Modes */}
+          <div className="col-span-5 flex flex-col justify-between gap-3">
+            <div className="flex gap-2">
               <button
                 type="button"
+                disabled={isPortLocked(activePort)}
                 onClick={() =>
                   onStartNewGame({ portId, mode: selectedMode, shift, difficulty, weatherCondition: weather })
                 }
-                className="flex-1 flex items-center justify-center gap-2 py-3 px-5 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded transition-colors whitespace-nowrap"
+                className="flex-1 flex items-center justify-center gap-2 py-3 px-5 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-semibold rounded transition-colors whitespace-nowrap"
               >
                 <Play className="w-4 h-4" />
-                <span>NEW GAME ({selectedMode.replace('_', ' ')})</span>
+                <span>START WATCH ({selectedMode.replace('_', ' ')})</span>
               </button>
               <button
                 type="button"
@@ -130,20 +154,27 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 className="flex items-center justify-center gap-2 py-3 px-4 bg-[#0E1A30] hover:bg-[#17294A] disabled:opacity-40 border border-slate-700 text-slate-100 font-semibold rounded transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>CONTINUE GAME</span>
+                <span>CONTINUE</span>
               </button>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {modeButtons.map((m) => (
                 <button
                   key={m.mode}
                   type="button"
-                  onClick={() => setSelectedMode(m.mode)}
-                  onDoubleClick={() =>
-                    onStartNewGame({ portId, mode: m.mode, shift, difficulty, weatherCondition: weather })
-                  }
-                  className={`w-full text-left px-4 py-2.5 rounded border transition-colors flex items-center justify-between ${
+                  onClick={() => {
+                    setSelectedMode(m.mode);
+                    if (m.mode === 'CAREER' && careerPoints < activePort.unlockScore) {
+                      setPortId(PORTS[1].id);
+                    }
+                  }}
+                  onDoubleClick={() => {
+                    if (!isPortLocked(activePort)) {
+                      onStartNewGame({ portId, mode: m.mode, shift, difficulty, weatherCondition: weather });
+                    }
+                  }}
+                  className={`w-full text-left px-4 py-3 rounded border transition-colors flex items-center justify-between ${
                     selectedMode === m.mode
                       ? 'bg-[#122544] border-sky-400 text-white'
                       : 'bg-[#091224]/90 border-slate-800 hover:border-slate-600 text-slate-200'
@@ -153,26 +184,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     {m.icon}
                     <div>
                       <div className="text-xs font-semibold tracking-wide">{m.label}</div>
-                      <div className="text-[11px] text-slate-400">{m.desc}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{m.desc}</div>
                     </div>
                   </div>
                 </button>
               ))}
             </div>
 
-            <div className="grid grid-cols-4 gap-2 pt-2">
-              <button
-                type="button"
-                onClick={onOpenScenarioEditor}
-                className="py-2 px-3 bg-[#0A1426] hover:bg-[#142544] border border-slate-700/80 rounded text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <Sliders className="w-3.5 h-3.5 text-sky-400" />
-                <span>SCENARIO EDITOR</span>
-              </button>
+            <div className="grid grid-cols-3 gap-2 pt-1">
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="py-2 px-3 bg-[#0A1426] hover:bg-[#142544] border border-slate-700/80 rounded text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="py-2.5 px-3 bg-[#0A1426] hover:bg-[#142544] border border-slate-700/80 rounded text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <SettingsIcon className="w-3.5 h-3.5 text-slate-300" />
                 <span>SETTINGS</span>
@@ -180,21 +203,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <button
                 type="button"
                 onClick={onOpenCredits}
-                className="py-2 px-3 bg-[#0A1426] hover:bg-[#142544] border border-slate-700/80 rounded text-xs font-medium text-slate-200 whitespace-nowrap"
+                className="py-2.5 px-3 bg-[#0A1426] hover:bg-[#142544] border border-slate-700/80 rounded text-xs font-medium text-slate-200 whitespace-nowrap"
               >
                 CREDITS
               </button>
               <button
                 type="button"
                 onClick={onExitInfo}
-                className="py-2 px-3 bg-[#0A1426] hover:bg-red-950/60 border border-slate-700/80 hover:border-red-700/60 rounded text-xs font-medium text-slate-300 whitespace-nowrap"
+                className="py-2.5 px-3 bg-[#0A1426] hover:bg-red-950/60 border border-slate-700/80 hover:border-red-700/60 rounded text-xs font-medium text-slate-300 whitespace-nowrap"
               >
                 EXIT GAME
               </button>
             </div>
           </div>
 
-          {/* Right Column: Port, Shift, Difficulty & Starting Conditions */}
+          {/* Right Column: Port, Shift, Difficulty & Starting Weather */}
           <div className="col-span-7 bg-[#091224]/92 border border-slate-700/70 rounded p-6 flex flex-col justify-between">
             <div className="space-y-5">
               <div>
@@ -202,24 +225,33 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   01. Select Commercial Seaport
                 </h2>
                 <div className="grid grid-cols-3 gap-3">
-                  {PORTS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setPortId(p.id)}
-                      className={`text-left p-3 rounded border transition-colors ${
-                        portId === p.id
-                          ? 'bg-[#122645] border-sky-400 text-white'
-                          : 'bg-[#060D1B] border-slate-800 hover:border-slate-600 text-slate-300'
-                      }`}
-                    >
-                      <div className="font-semibold text-sm">{p.name}</div>
-                      <div className="text-[11px] font-mono-tabular text-sky-400 mt-0.5">
-                        {p.unLocode} · CH {p.workingChannel}
-                      </div>
-                      <div className="text-[11px] text-slate-400 mt-1.5 line-clamp-2">{p.description}</div>
-                    </button>
-                  ))}
+                  {PORTS.map((p) => {
+                    const locked = isPortLocked(p);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={locked}
+                        onClick={() => setPortId(p.id)}
+                        className={`text-left p-3 rounded border transition-colors ${
+                          locked
+                            ? 'bg-[#050A15] border-slate-800/70 text-slate-500 opacity-65 cursor-not-allowed'
+                            : portId === p.id
+                            ? 'bg-[#122645] border-sky-400 text-white'
+                            : 'bg-[#060D1B] border-slate-800 hover:border-slate-600 text-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="font-semibold text-sm">{p.name}</div>
+                          {locked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-sky-400 mt-0.5">
+                          {p.unLocode} · {p.tier} · CH {p.workingChannel}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1.5 line-clamp-2">{p.description}</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -284,14 +316,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                     04. Starting Weather
                   </label>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {(
                       [
                         ['CLEAR', 'Clear · 10 NM Vis'],
+                        ['CLOUDY', 'Cloudy · 8 NM Vis'],
                         ['RAIN', 'Rain · 16 kt Wind'],
-                        ['FOG', 'Dense Fog · 0.6 NM'],
-                        ['STRONG_WINDS', 'Gale · 32 kt Gusts'],
-                        ['THUNDERSTORM', 'Thunderstorm · Sea 5'],
+                        ['FOG', 'Dense Fog · 0.5 NM'],
+                        ['STORM', 'Storm · 38 kt Gusts'],
                       ] as Array<[WeatherCondition, string]>
                     ).map(([w, label]) => (
                       <button
@@ -314,10 +346,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
             <div className="pt-4 mt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
               <span>
-                VTS Call Sign: <strong className="text-slate-200">{activePort.vtsCallSign}</strong> · 14 Berths · 4 Channels · 4 Tugs · 4 Pilots
+                VTS Call Sign: <strong className="text-slate-200">{activePort.vtsCallSign}</strong> · 12 Berths · 4 Channels · 4 Tugs · 4 Pilots
               </span>
               <span className="font-mono-tabular text-sky-400">
-                READY FOR WATCH HANDOVER
+                AI AUTO-ROUTING ENABLED
               </span>
             </div>
           </div>
@@ -325,8 +357,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
         {/* Quiet Footer */}
         <div className="flex items-center justify-between text-xs text-slate-400">
-          <span>Keyboard Shortcuts: F1 Radar · F2 3D Harbour · F3 Split · T Push-to-Talk · Space Pause</span>
-          <span>Simulated VTS Operations Console</span>
+          <span>Shortcuts: F1 3D Harbour · F2 2D Radar · F3 Split View · Space Pause/Resume · F11 Fullscreen</span>
+          <span>Simulated VTS Harbour Control Console</span>
         </div>
       </div>
     </div>

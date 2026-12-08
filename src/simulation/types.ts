@@ -1,16 +1,23 @@
-export type GameMode =
-  | 'TRAINING'
-  | 'FREE'
-  | 'CAREER'
-  | 'REALISTIC_SHIFT'
-  | 'CHALLENGE'
-  | 'EMERGENCY'
-  | 'SCENARIO_EDITOR';
+export type GameMode = 'TUTORIAL' | 'FREE_PLAY' | 'CAREER' | 'CHALLENGE';
 
 export type ShiftType = 'MORNING' | 'EVENING' | 'NIGHT';
 export type DifficultyLevel = 'CADET' | 'OFFICER' | 'CHIEF_VTS';
-export type ViewMode = 'RADAR' | '3D' | 'SPLIT';
+export type ViewMode = '3D' | 'RADAR' | 'SPLIT';
 export type SimSpeed = 0 | 1 | 2 | 4;
+
+export type NavMenuSection =
+  | 'OVERVIEW'
+  | 'INCOMING'
+  | 'DEPARTING'
+  | 'ROUTE_APPROVAL'
+  | 'BERTHS'
+  | 'SIGNALS'
+  | 'TUGBOATS'
+  | 'PILOTS'
+  | 'RADIO'
+  | 'EMERGENCIES'
+  | 'TRAFFIC_LOG'
+  | 'SETTINGS';
 
 export type VesselType =
   | 'CONTAINER'
@@ -40,18 +47,26 @@ export type VesselNavStatus =
   | 'DEPARTED'
   | 'EMERGENCY';
 
-export type RouteStatus = 'NONE' | 'DRAFT' | 'VALIDATED' | 'APPROVED' | 'LOCKED' | 'CANCELLED';
+// Strict route status colors:
+// Blue = AWAITING_APPROVAL, Green = APPROVED, Yellow = WARNING_REVIEW, Red = REJECTED, Grey = CANCELLED
+export type RouteStatus =
+  | 'AWAITING_APPROVAL'
+  | 'APPROVED'
+  | 'WARNING_REVIEW'
+  | 'REJECTED'
+  | 'CANCELLED';
 
 export type ChannelStatus = 'OPEN' | 'RESTRICTED' | 'CLOSED';
 
 export type IalaSignalState =
-  | 'PROCEED_CLEAR' // 3 Green vertical
-  | 'PROCEED_ON_INSTRUCTION' // 2 Green + 1 White/Yellow
-  | 'ONE_WAY_RESTRICTION' // 1 Red + 1 White + 1 Green
-  | 'PROHIBITED' // 3 Red vertical
-  | 'SERIOUS_EMERGENCY'; // 3 Flashing Red
+  | 'PROCEED_CLEAR'
+  | 'PROCEED_ON_INSTRUCTION'
+  | 'ONE_WAY_RESTRICTION'
+  | 'PROHIBITED'
+  | 'SERIOUS_EMERGENCY';
 
-export type BerthStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'MAINTENANCE' | 'RESTRICTED';
+// Berth status colors: Green = AVAILABLE, Red = OCCUPIED, Yellow = RESERVED, Grey = MAINTENANCE
+export type BerthStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'MAINTENANCE';
 
 export type TerminalType =
   | 'CONTAINER'
@@ -70,10 +85,11 @@ export type TugOperation = 'NONE' | 'ESCORT' | 'BOW_PUSH' | 'STERN_PULL' | 'EMER
 
 export type WeatherCondition =
   | 'CLEAR'
+  | 'CLOUDY'
   | 'RAIN'
   | 'HEAVY_RAIN'
   | 'FOG'
-  | 'THUNDERSTORM'
+  | 'STORM'
   | 'STRONG_WINDS';
 
 export type EmergencyType =
@@ -81,11 +97,13 @@ export type EmergencyType =
   | 'ENGINE_FAILURE'
   | 'STEERING_FAILURE'
   | 'FIRE_ONBOARD'
+  | 'COLLISION_RISK'
+  | 'GROUNDING_RISK'
   | 'OIL_SPILL'
   | 'MEDICAL_EMERGENCY'
-  | 'GROUNDING'
-  | 'NAV_EQUIP_FAILURE'
-  | 'CHANNEL_OBSTRUCTION';
+  | 'MAN_OVERBOARD'
+  | 'BLOCKED_CHANNEL'
+  | 'SEVERE_WEATHER';
 
 export type CameraPreset =
   | 'FREE'
@@ -98,11 +116,10 @@ export type CameraPreset =
 
 export type CctvStationId =
   | 'MAIN_ENTRANCE'
-  | 'OUTER_HARBOUR'
   | 'CONTAINER_TERMINAL'
-  | 'TANKER_TERMINAL'
-  | 'PASSENGER_TERMINAL'
-  | 'BERTH_AREA'
+  | 'OIL_TERMINAL'
+  | 'BERTHS'
+  | 'NAVIGATION_CHANNELS'
   | 'ANCHORAGE'
   | 'TUGBOAT_STATION';
 
@@ -117,14 +134,19 @@ export interface Waypoint {
 export interface ShipRoute {
   id: string;
   vesselId: string;
+  direction: 'INBOUND' | 'OUTBOUND';
   destinationLabel: string;
   channelId: string | null;
   waypoints: Waypoint[];
   status: RouteStatus;
+  locked: boolean; // AI automatically locks every generated route
+  alternativeAttempt: number;
+  rejectionReason?: string;
   totalDistanceNm: number;
   estimatedMinutes: number;
   conflicts: string[];
   safetyWarnings: string[];
+  safetyStatus: 'SAFE' | 'REVIEW_REQUIRED' | 'UNSAFE';
   reservedChannelIds: string[];
 }
 
@@ -142,34 +164,33 @@ export interface Vessel {
   flag: string;
   type: VesselType;
   isServiceVessel: boolean;
-  length: number; // meters
-  width: number; // meters
-  draft: number; // meters
-  maxSpeed: number; // knots
-  acceleration: number; // knots/sec
-  deceleration: number; // knots/sec
+  length: number;
+  width: number;
+  draft: number;
+  maxSpeed: number;
+  acceleration: number;
+  deceleration: number;
   turnRateDegPerSec: number;
-  turningRadius: number; // meters
+  turningRadius: number;
   x: number;
   z: number;
-  heading: number; // degrees true (0 = North/-Z, 90 = East/+X)
-  cog: number; // course over ground
-  speed: number; // knots
-  targetSpeed: number; // knots
-  targetCourse: number | null; // degrees if manual course
+  heading: number;
+  cog: number;
+  speed: number;
+  targetSpeed: number;
+  targetCourse: number | null;
   navStatus: VesselNavStatus;
   destination: string;
   requestedTerminal: TerminalType | null;
   etaStr: string;
   requestedDepartureTime: string;
-  arrivalAccepted: boolean;
-  arrivalRejected: boolean;
+  arrivalRequested: boolean;
   entryAuthorized: boolean;
   departureRequested: boolean;
-  departureApproved: boolean;
   departureAuthorized: boolean;
-  cargoProgress: number; // 0-100
+  cargoProgress: number;
   assignedBerthId: string | null;
+  berthConfirmed: boolean;
   assignedChannelId: string | null;
   pilotId: string | null;
   pilotBoarded: boolean;
@@ -193,6 +214,7 @@ export interface Pilot {
   status: PilotStatus;
   assignedVesselId: string | null;
   pilotBoatId: string;
+  boardingPoint: string;
   locationLabel: string;
 }
 
@@ -247,6 +269,7 @@ export interface Berth {
   terminalName: string;
   terminalType: TerminalType;
   maxLength: number;
+  maxWidth: number;
   maxDraft: number;
   x: number;
   z: number;
@@ -348,43 +371,44 @@ export interface RadioMessage {
   channel: number;
   sender: string;
   recipient: string;
+  role: 'PORT_CONTROL' | 'SHIP_CAPTAIN' | 'TUG' | 'PILOT' | 'EMERGENCY' | 'SYSTEM';
   text: string;
-  direction: 'TX' | 'RX' | 'SYSTEM';
-  statusNote?: string;
 }
 
 export type LogCategory =
   | 'ARRIVAL'
   | 'DEPARTURE'
-  | 'RADIO'
   | 'ROUTE'
-  | 'PILOT'
-  | 'TUG'
   | 'BERTH'
+  | 'SIGNAL'
+  | 'TUG'
+  | 'PILOT'
+  | 'RADIO'
   | 'EMERGENCY'
-  | 'TRAFFIC'
+  | 'COLLISION'
   | 'SYSTEM';
 
 export interface LogEntry {
   id: string;
   simTime: string;
+  shipName: string;
   category: LogCategory;
-  title: string;
-  details: string;
+  action: string;
+  status: string;
+  result: string;
   severity: 'INFO' | 'WARN' | 'ALERT';
 }
 
 export interface PortConfig {
   id: string;
   name: string;
+  tier: 'SMALL' | 'MEDIUM' | 'MEGAPORT';
+  unlockScore: number;
   country: string;
   unLocode: string;
   vtsCallSign: string;
   workingChannel: number;
-  tugChannel: number;
-  pilotChannel: number;
   description: string;
-  waterTint: string;
 }
 
 export interface CareerStats {
@@ -392,8 +416,9 @@ export interface CareerStats {
   score: number;
   arrivalsCompleted: number;
   departuresCompleted: number;
+  routesApproved: number;
+  routesRejected: number;
   emergenciesResolved: number;
-  safetyViolations: number;
 }
 
 export interface GameSettings {
@@ -402,28 +427,26 @@ export interface GameSettings {
     shadows: boolean;
     waterQuality: 'STANDARD' | 'HIGH';
     antialiasing: boolean;
-    vsync: boolean;
     fullscreen: boolean;
+    resolutionScale: number;
   };
   audio: {
     masterVolume: number;
-    radioVolume: number;
     environmentVolume: number;
     shipVolume: number;
-    musicVolume: number;
+  };
+  radio: {
+    autoRadioEnabled: boolean;
+    portControlVolume: number;
+    shipVoiceVolume: number;
+    radioStaticLevel: number;
+    voiceName: string;
+    conversationSpeed: number;
+    subtitlesEnabled: boolean;
   };
   controls: {
     cameraSensitivity: number;
-    mouseSensitivity: number;
     shortcuts: Record<string, string>;
-  };
-  radio: {
-    microphoneDeviceId: string;
-    inputSensitivity: number;
-    voiceRecognitionEnabled: boolean;
-    ttsEnabled: boolean;
-    speechVolume: number;
-    pttKey: string;
   };
   gameplay: {
     difficulty: DifficultyLevel;
@@ -434,6 +457,27 @@ export interface GameSettings {
   };
 }
 
+export interface NotificationBanner {
+  id: string;
+  simTime: string;
+  code:
+    | 'NEW ARRIVAL REQUEST'
+    | 'NEW DEPARTURE REQUEST'
+    | 'NEW ROUTE AWAITING APPROVAL'
+    | 'ROUTE APPROVED'
+    | 'ROUTE REJECTED'
+    | 'ALTERNATIVE ROUTE GENERATED'
+    | 'ENTRY AUTHORIZATION REQUIRED'
+    | 'DEPARTURE AUTHORIZATION REQUIRED'
+    | 'CHANNEL CLOSED'
+    | 'COLLISION WARNING'
+    | 'EMERGENCY ALERT'
+    | 'ACTION BLOCKED';
+  message: string;
+  severity: 'INFO' | 'WARN' | 'ALERT' | 'SUCCESS';
+  vesselId?: string;
+}
+
 export interface SimulationState {
   portId: string;
   portName: string;
@@ -441,12 +485,12 @@ export interface SimulationState {
   mode: GameMode;
   shift: ShiftType;
   difficulty: DifficultyLevel;
-  simTimeSec: number; // seconds since midnight (can go > 86400)
+  simTimeSec: number;
   shiftStartSec: number;
   shiftEndSec: number;
   dayNumber: number;
   simSpeed: SimSpeed;
-  timeOfDayHours: number; // 0..24
+  timeOfDayHours: number;
   allTrafficStopped: boolean;
   generalAlarmActive: boolean;
   weather: WeatherState;
@@ -464,8 +508,8 @@ export interface SimulationState {
   cpaAlerts: CpaAlert[];
   radioHistory: RadioMessage[];
   logbook: LogEntry[];
+  notifications: NotificationBanner[];
   career: CareerStats;
-  trainingStep: number;
   selectedShipId: string | null;
   nextTrafficSpawnInSec: number;
   nextEmergencyInSec: number;

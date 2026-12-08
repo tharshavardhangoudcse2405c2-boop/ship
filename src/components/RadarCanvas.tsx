@@ -1,28 +1,51 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
-  Eye,
   Layers,
   Maximize2,
   Minus,
-  Navigation,
   Plus,
   Ruler,
-  Waypoints,
 } from 'lucide-react';
-import { SimulationState, Vessel } from '../simulation/types';
+import { BerthStatus, RouteStatus, SimulationState, Vessel } from '../simulation/types';
 import { bearingDeg, distanceMeters } from '../simulation/engine';
 
 const METERS_PER_NM = 1852;
+
+export function getRouteColorHex(status: RouteStatus): string {
+  switch (status) {
+    case 'AWAITING_APPROVAL':
+      return '#3B82F6'; // Blue
+    case 'APPROVED':
+      return '#22C55E'; // Green
+    case 'WARNING_REVIEW':
+      return '#FACC15'; // Yellow
+    case 'REJECTED':
+      return '#EF4444'; // Red
+    case 'CANCELLED':
+    default:
+      return '#64748B'; // Grey
+  }
+}
+
+export function getBerthColorHex(status: BerthStatus): string {
+  switch (status) {
+    case 'AVAILABLE':
+      return '#22C55E'; // Green
+    case 'OCCUPIED':
+      return '#EF4444'; // Red
+    case 'RESERVED':
+      return '#FACC15'; // Yellow
+    case 'MAINTENANCE':
+    default:
+      return '#64748B'; // Grey
+  }
+}
 
 interface RadarCanvasProps {
   simRef: React.MutableRefObject<SimulationState>;
   selectedShipId: string | null;
   onSelectShip: (id: string) => void;
-  routeEditMode: boolean;
-  onAddWaypoint: (x: number, z: number) => void;
-  onMoveWaypoint: (wpId: string, x: number, z: number) => void;
-  onDeleteWaypoint: (wpId: string) => void;
 }
 
 interface LayerState {
@@ -39,16 +62,12 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
   simRef,
   selectedShipId,
   onSelectShip,
-  routeEditMode,
-  onAddWaypoint,
-  onMoveWaypoint,
-  onDeleteWaypoint,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [zoom, setZoom] = useState(0.32); // pixels per world meter
-  const [pan, setPan] = useState({ x: 180, z: 0 }); // world center
+  const [zoom, setZoom] = useState(0.32);
+  const [pan, setPan] = useState({ x: 180, z: 0 });
   const [measureMode, setMeasureMode] = useState(false);
   const [measurePts, setMeasurePts] = useState<Array<{ x: number; z: number }>>([]);
   const [cursorWorld, setCursorWorld] = useState<{ x: number; z: number } | null>(null);
@@ -63,12 +82,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
     buoys: true,
   });
 
-  const viewRef = useRef({ zoom, pan, measureMode, measurePts, layers, routeEditMode, selectedShipId });
-  viewRef.current = { zoom, pan, measureMode, measurePts, layers, routeEditMode, selectedShipId };
+  const viewRef = useRef({ zoom, pan, measureMode, measurePts, layers, selectedShipId });
+  viewRef.current = { zoom, pan, measureMode, measurePts, layers, selectedShipId };
 
   const dragRef = useRef<{
     active: boolean;
-    draggingWpId: string | null;
     startX: number;
     startY: number;
     startPanX: number;
@@ -76,7 +94,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
     moved: boolean;
   }>({
     active: false,
-    draggingWpId: null,
     startX: 0,
     startY: 0,
     startPanX: 0,
@@ -129,14 +146,14 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // Background ECDIS Deep Sea
+      // Deep Navy ECDIS Background
       ctx.fillStyle = '#050C18';
       ctx.fillRect(0, 0, w, h);
 
       const toSx = (wx: number) => (wx - pCenter.x) * zScale + w / 2;
       const toSy = (wz: number) => (wz - pCenter.z) * zScale + h / 2;
 
-      // Subtle lat/lon chart grid
+      // Grid lines
       ctx.strokeStyle = 'rgba(30, 58, 95, 0.28)';
       ctx.lineWidth = 1;
       for (let gx = -2400; gx <= 2400; gx += 400) {
@@ -158,7 +175,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw Anchorages
+      // Anchorages
       for (const anc of state.anchorages) {
         const ax = toSx(anc.x);
         const az = toSy(anc.z);
@@ -172,14 +189,14 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.arc(ax, az, ar, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = 'rgba(125, 211, 252, 0.7)';
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
         ctx.font = '500 10px "IBM Plex Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(anc.name.toUpperCase(), ax, az + 4);
         ctx.restore();
       }
 
-      // Draw Restricted Navigation Zones
+      // Restricted Navigation Zones
       if (lyr.restricted) {
         for (const rz of state.restrictedZones) {
           const rx = toSx(rz.x - rz.width / 2);
@@ -202,7 +219,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw Navigation Channels
+      // Navigation Channels (with GREEN OPEN / YELLOW RESTRICTED / RED CLOSED indicators)
       if (lyr.channels) {
         for (const ch of state.channels) {
           if (ch.centerline.length < 2) continue;
@@ -213,11 +230,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           if (ch.status === 'CLOSED') {
             ctx.strokeStyle = 'rgba(239, 68, 68, 0.16)';
           } else if (ch.status === 'RESTRICTED') {
-            ctx.strokeStyle = 'rgba(245, 158, 11, 0.14)';
+            ctx.strokeStyle = 'rgba(250, 204, 21, 0.14)';
           } else if (ch.lockedByRouteId) {
-            ctx.strokeStyle = 'rgba(16, 185, 129, 0.14)';
+            ctx.strokeStyle = 'rgba(59, 130, 246, 0.12)';
           } else {
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
+            ctx.strokeStyle = 'rgba(34, 197, 94, 0.08)';
           }
           ctx.beginPath();
           ctx.moveTo(toSx(ch.centerline[0].x), toSy(ch.centerline[0].z));
@@ -226,14 +243,13 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           }
           ctx.stroke();
 
-          // Centerline dashed axis
           ctx.lineWidth = 1.2;
           ctx.setLineDash([8, 8]);
           ctx.strokeStyle =
             ch.status === 'CLOSED'
-              ? 'rgba(248, 113, 113, 0.65)'
-              : ch.lockedByRouteId
-              ? 'rgba(52, 211, 153, 0.75)'
+              ? 'rgba(239, 68, 68, 0.72)'
+              : ch.status === 'RESTRICTED'
+              ? 'rgba(250, 204, 21, 0.72)'
               : 'rgba(56, 189, 248, 0.45)';
           ctx.beginPath();
           ctx.moveTo(toSx(ch.centerline[0].x), toSy(ch.centerline[0].z));
@@ -242,11 +258,16 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           }
           ctx.stroke();
 
-          // Label midpoint
           const mid = ch.centerline[Math.floor(ch.centerline.length / 2)];
           ctx.setLineDash([]);
           ctx.fillStyle =
-            ch.status === 'CLOSED' ? '#FCA5A5' : ch.lockedByRouteId ? '#6EE7B7' : 'rgba(148, 163, 184, 0.85)';
+            ch.status === 'CLOSED'
+              ? '#FCA5A5'
+              : ch.status === 'RESTRICTED'
+              ? '#FDE047'
+              : ch.lockedByRouteId
+              ? '#93C5FD'
+              : 'rgba(148, 163, 184, 0.85)';
           ctx.font = '600 9px "IBM Plex Mono", monospace';
           ctx.textAlign = 'center';
           ctx.fillText(
@@ -258,7 +279,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw Landmasses & Concrete Terminal Piers
+      // Landmasses & Concrete Terminal Piers
       const drawPoly = (pts: Array<[number, number]>, fill: string, stroke: string) => {
         ctx.beginPath();
         ctx.moveTo(toSx(pts[0][0]), toSy(pts[0][1]));
@@ -271,7 +292,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.stroke();
       };
 
-      // West Container & Bulk Mainland
       drawPoly(
         [
           [-2400, -1400],
@@ -291,7 +311,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         '#334155'
       );
 
-      // North Energy Peninsula (Oil & LNG Terminals)
       drawPoly(
         [
           [-380, -1400],
@@ -303,7 +322,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         '#334155'
       );
 
-      // North Breakwater
       drawPoly(
         [
           [20, -1100],
@@ -315,7 +333,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         '#475569'
       );
 
-      // South Breakwater
       drawPoly(
         [
           [20, 1100],
@@ -327,7 +344,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         '#475569'
       );
 
-      // Port Control Tower marker
+      // VTS Control Tower & Radar Sweep
       const towerX = toSx(-380);
       const towerZ = toSy(260);
       ctx.fillStyle = '#38BDF8';
@@ -344,13 +361,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
       ctx.textAlign = 'left';
       ctx.fillText('VTS TOWER', towerX + 12, towerZ + 3);
 
-      // Radar Sweep centered at VTS Control Tower
       if (lyr.radarSweep) {
         sweepAngleRef.current = (sweepAngleRef.current + dt * 1.15) % (Math.PI * 2);
         const maxR = 2500 * zScale;
         ctx.save();
         ctx.translate(towerX, towerZ);
-        // Range rings
         ctx.strokeStyle = 'rgba(16, 185, 129, 0.16)';
         ctx.lineWidth = 1;
         for (const nm of [0.25, 0.5, 1.0, 1.5]) {
@@ -363,12 +378,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           ctx.fillText(`${nm.toFixed(2)} NM`, 4, -r + 10);
         }
 
-        // Sweep wedge
         const steps = 16;
         for (let i = 0; i < steps; i++) {
-          const a0 = sweepAngleRef.current - (i * 0.035);
-          const a1 = sweepAngleRef.current - ((i + 1) * 0.035);
-          const alpha = (1 - i / steps) * 0.18;
+          const a0 = sweepAngleRef.current - i * 0.035;
+          const a1 = sweepAngleRef.current - (i + 1) * 0.035;
+          const alpha = (1 - i / steps) * 0.16;
           ctx.fillStyle = `rgba(16, 185, 129, ${alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.moveTo(0, 0);
@@ -385,23 +399,20 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.restore();
       }
 
-      // Draw Berths
+      // Berths (Green Available, Red Occupied, Yellow Reserved, Grey Maintenance)
       for (const berth of state.berths) {
         const bx = toSx(berth.x);
         const bz = toSy(berth.z);
-        const col =
-          berth.status === 'AVAILABLE'
-            ? '#10B981'
-            : berth.status === 'OCCUPIED'
-            ? '#38BDF8'
-            : berth.status === 'RESERVED'
-            ? '#F59E0B'
-            : '#EF4444';
+        const col = getBerthColorHex(berth.status);
 
         ctx.save();
         ctx.translate(bx, bz);
         ctx.fillStyle = col;
-        ctx.fillRect(-16 * Math.max(0.5, zScale * 2), -5, 32 * Math.max(0.5, zScale * 2), 10);
+        const bw = 32 * Math.max(0.5, zScale * 2);
+        ctx.fillRect(-bw / 2, -5, bw, 10);
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-bw / 2, -5, bw, 10);
         ctx.fillStyle = '#E2E8F0';
         ctx.font = '600 9px "IBM Plex Mono", monospace';
         ctx.textAlign = 'center';
@@ -409,15 +420,16 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.restore();
       }
 
-      // Draw IALA Navigation Buoys with live flashing lights
+      // Navigation Buoys
       if (lyr.buoys) {
         const timeSec = now / 1000;
         for (const buoy of state.buoys) {
           const bx = toSx(buoy.x);
           const bz = toSy(buoy.z);
-          const flashOn = (timeSec % buoy.flashPeriodSec) < 0.65;
+          const flashOn = timeSec % buoy.flashPeriodSec < 0.65;
           ctx.save();
-          ctx.fillStyle = buoy.kind === 'PORT' ? '#EF4444' : buoy.kind === 'STARBOARD' ? '#22C55E' : '#FACC15';
+          ctx.fillStyle =
+            buoy.kind === 'PORT' ? '#EF4444' : buoy.kind === 'STARBOARD' ? '#22C55E' : '#FACC15';
           ctx.beginPath();
           ctx.arc(bx, bz, 3.2, 0, Math.PI * 2);
           ctx.fill();
@@ -436,22 +448,23 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw Vessel Routes
+      // AI-Generated & Locked Vessel Routes (Exact 5 Status Colors)
       if (lyr.routes) {
         for (const v of state.vessels) {
-          if (!v.route || v.route.status === 'CANCELLED' || v.route.waypoints.length === 0) continue;
+          if (!v.route || v.route.waypoints.length === 0) continue;
+          if (v.navStatus === 'DEPARTED') continue;
           const isSel = v.id === selId;
-          const routeColor =
-            v.route.status === 'LOCKED'
-              ? '#10B981'
-              : v.route.status === 'VALIDATED' || v.route.status === 'APPROVED'
-              ? '#38BDF8'
-              : '#F59E0B';
+          const routeColor = getRouteColorHex(v.route.status);
 
           ctx.save();
           ctx.strokeStyle = routeColor;
-          ctx.lineWidth = isSel ? 2.4 : 1.3;
-          if (v.route.status !== 'LOCKED') ctx.setLineDash([6, 4]);
+          ctx.lineWidth = isSel ? 2.6 : 1.5;
+          if (v.route.status === 'CANCELLED') {
+            ctx.globalAlpha = 0.4;
+          }
+          if (v.route.status !== 'APPROVED') {
+            ctx.setLineDash([7, 5]);
+          }
 
           ctx.beginPath();
           ctx.moveTo(toSx(v.x), toSy(v.z));
@@ -467,7 +480,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
             const wz = toSy(wp.z);
             ctx.fillStyle = idx < v.currentWaypointIdx ? '#475569' : routeColor;
             ctx.beginPath();
-            ctx.arc(wx, wz, isSel ? 5 : 3.5, 0, Math.PI * 2);
+            ctx.arc(wx, wz, isSel ? 4.8 : 3.2, 0, Math.PI * 2);
             ctx.fill();
             if (isSel) {
               ctx.strokeStyle = '#F8FAFC';
@@ -482,14 +495,14 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw CPA Collision Risk Lines
+      // CPA Collision Risk Lines
       for (const alert of state.cpaAlerts) {
         const va = state.vessels.find((v) => v.id === alert.vesselAId);
         const vb = state.vessels.find((v) => v.id === alert.vesselBId);
         if (!va || !vb) continue;
         ctx.save();
-        ctx.strokeStyle = alert.severity === 'CRITICAL' ? '#EF4444' : '#F59E0B';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = alert.severity === 'CRITICAL' ? '#EF4444' : '#FACC15';
+        ctx.lineWidth = 1.7;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(toSx(va.x), toSy(va.z));
@@ -503,7 +516,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.restore();
       }
 
-      // Draw Tugboats, Pilot Boats, Service Boats
+      // Tugboats, Pilot Boats, Service Boats
       const drawAuxUnit = (x: number, z: number, hdg: number, color: string, tag: string) => {
         const sx = toSx(x);
         const sy = toSy(z);
@@ -541,14 +554,13 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         );
       }
 
-      // Draw Vessels
+      // Vessels
       for (const v of state.vessels) {
         if (v.navStatus === 'DEPARTED') continue;
         const sx = toSx(v.x);
         const sy = toSy(v.z);
         const isSel = v.id === selId;
 
-        // Historical Trail
         if (lyr.trails && v.trail.length > 0) {
           ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
           for (const pt of v.trail) {
@@ -558,7 +570,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           }
         }
 
-        // Heading Vector (proportional to speed)
         if (v.speed > 0.2) {
           const vecLen = Math.max(16, v.speed * 4.5);
           const rad = (v.heading * Math.PI) / 180;
@@ -570,7 +581,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Scaled Ship Hull or AIS Polygon
         ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate((v.heading * Math.PI) / 180);
@@ -580,11 +590,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.fillStyle =
           v.emergency !== 'NONE'
             ? '#EF4444'
-            : v.navStatus === 'CARGO_OPS' || v.navStatus === 'READY_DEPART'
-            ? '#38BDF8'
-            : v.entryAuthorized || v.navStatus === 'DEPARTING'
-            ? '#10B981'
-            : '#F59E0B';
+            : v.route?.status === 'APPROVED' && (v.entryAuthorized || v.departureAuthorized)
+            ? '#22C55E'
+            : v.route?.status === 'AWAITING_APPROVAL'
+            ? '#3B82F6'
+            : '#FACC15';
         ctx.strokeStyle = isSel ? '#FFFFFF' : '#0F172A';
         ctx.lineWidth = isSel ? 2 : 1;
 
@@ -599,14 +609,12 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        // Selection Reticle
         if (isSel) {
           ctx.strokeStyle = '#38BDF8';
           ctx.lineWidth = 1.6;
           ctx.strokeRect(sx - 16, sy - 16, 32, 32);
         }
 
-        // Emergency Ring
         if (v.emergency !== 'NONE') {
           ctx.strokeStyle = '#EF4444';
           ctx.lineWidth = 2;
@@ -615,7 +623,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           ctx.stroke();
         }
 
-        // AIS Label
         if (lyr.aisLabels) {
           ctx.fillStyle = isSel ? '#F8FAFC' : '#CBD5E1';
           ctx.font = '600 10px "IBM Plex Mono", monospace';
@@ -627,7 +634,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         }
       }
 
-      // Draw Measurement Line
+      // EBL / VRM Measurement Line
       if (mPts.length > 0) {
         ctx.save();
         ctx.strokeStyle = '#FACC15';
@@ -644,7 +651,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           const brg = bearingDeg(p1.x, p1.z, p2.x, p2.z);
           const mx = (toSx(p1.x) + toSx(p2.x)) / 2;
           const mz = (toSy(p1.z) + toSy(p2.z)) / 2;
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
           ctx.fillRect(mx - 58, mz - 18, 116, 20);
           ctx.fillStyle = '#FACC15';
           ctx.font = '600 10px "IBM Plex Mono", monospace';
@@ -666,42 +673,8 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
   }, [simRef, cursorWorld]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const world = screenToWorld(sx, sy, rect.width, rect.height);
-
-    // Check if dragging an existing waypoint in routeEditMode
-    if (routeEditMode && selectedShipId) {
-      const ship = simRef.current.vessels.find((v) => v.id === selectedShipId);
-      if (ship?.route) {
-        for (const wp of ship.route.waypoints) {
-          const dist = Math.hypot((wp.x - world.x) * zoom, (wp.z - world.z) * zoom);
-          if (dist < 14) {
-            if (e.button === 2 || e.altKey) {
-              onDeleteWaypoint(wp.id);
-              return;
-            }
-            dragRef.current = {
-              active: true,
-              draggingWpId: wp.id,
-              startX: e.clientX,
-              startY: e.clientY,
-              startPanX: pan.x,
-              startPanZ: pan.z,
-              moved: false,
-            };
-            return;
-          }
-        }
-      }
-    }
-
     dragRef.current = {
       active: true,
-      draggingWpId: null,
       startX: e.clientX,
       startY: e.clientY,
       startPanX: pan.x,
@@ -725,9 +698,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
     const dy = e.clientY - dragRef.current.startY;
     if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
 
-    if (dragRef.current.draggingWpId) {
-      onMoveWaypoint(dragRef.current.draggingWpId, Math.round(world.x), Math.round(world.z));
-    } else if (dragRef.current.moved) {
+    if (dragRef.current.moved) {
       setPan({
         x: dragRef.current.startPanX - dx / zoom,
         z: dragRef.current.startPanZ - dy / zoom,
@@ -737,11 +708,8 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const wasMoved = dragRef.current.moved;
-    const wasDraggingWp = dragRef.current.draggingWpId;
     dragRef.current.active = false;
-    dragRef.current.draggingWpId = null;
-
-    if (wasMoved || wasDraggingWp) return;
+    if (wasMoved) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -757,9 +725,8 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
       return;
     }
 
-    // Check ship click first
     let clickedShip: Vessel | null = null;
-    let bestDist = 26 / zoom;
+    let bestDist = 28 / zoom;
     for (const v of simRef.current.vessels) {
       if (v.navStatus === 'DEPARTED') continue;
       const d = distanceMeters(v.x, v.z, world.x, world.z);
@@ -771,11 +738,6 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
 
     if (clickedShip) {
       onSelectShip(clickedShip.id);
-      return;
-    }
-
-    if (routeEditMode && selectedShipId) {
-      onAddWaypoint(Math.round(world.x), Math.round(world.z));
     }
   };
 
@@ -795,7 +757,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
         className={`w-full h-full block ${
-          routeEditMode || measureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+          measureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
         }`}
       />
 
@@ -878,7 +840,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
                   ['channels', 'Navigation Channels'],
                   ['restricted', 'Restricted Zones'],
                   ['trails', 'Historical Trails'],
-                  ['routes', 'Vessel Routes'],
+                  ['routes', 'AI Vessel Routes'],
                   ['buoys', 'Navigation Buoys'],
                 ] as Array<[keyof LayerState, string]>
               ).map(([key, label]) => (
@@ -900,18 +862,24 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         </div>
       </div>
 
-      {/* Route Edit Hint */}
-      {routeEditMode && (
-        <div className="absolute bottom-3 left-3 flex items-center gap-2 px-3 py-1.5 bg-sky-950/90 border border-sky-500/50 rounded text-xs text-sky-200">
-          <Waypoints className="w-4 h-4 text-sky-400" />
-          <span>
-            Route Editor Active: Click chart to add waypoint · Drag waypoint to move · Right-click waypoint to delete
-          </span>
-        </div>
-      )}
+      {/* Bottom-Left Route Color Legend */}
+      <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 px-3 py-1.5 bg-[#0A1426]/90 border border-slate-700/60 rounded text-[10px] font-mono-tabular text-slate-300 pointer-events-none">
+        <span className="flex items-center gap-1">
+          <span className="w-2.5 h-0.5 bg-[#3B82F6] inline-block" /> AI Awaiting Approval
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="w-2.5 h-0.5 bg-[#22C55E] inline-block" /> Approved
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="w-2.5 h-0.5 bg-[#FACC15] inline-block" /> Warning / Review
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="w-2.5 h-0.5 bg-[#EF4444] inline-block" /> Rejected / Unsafe
+        </span>
+      </div>
 
       {measureMode && (
-        <div className="absolute bottom-3 left-3 flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border border-amber-500/50 rounded text-xs text-amber-200">
+        <div className="absolute bottom-11 left-3 flex items-center gap-2 px-3 py-1.5 bg-amber-950/90 border border-amber-500/50 rounded text-xs text-amber-200">
           <Crosshair className="w-4 h-4 text-amber-400" />
           <span>EBL / VRM Measurement: Click two points on the radar chart to measure range & true bearing</span>
         </div>
